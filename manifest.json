@@ -1,0 +1,35 @@
+{
+    "name": "Sách Hội Thánh",
+    "short_name": "Sách Hội Thánh",
+    "start_url": ".",
+    "display": "standalone",
+    "background_color": "#232E4A",
+    "theme_color": "#232E4A",
+    "description": "Ứng dụng đọc sách chuẩn Apple Books tích hợp Audio chuẩn LaziBook.",
+    "orientation": "any",
+    "prefer_related_applications": false,
+    "icons": [
+        {
+            "src": "icons/Icon-192.png",
+            "sizes": "192x192",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/Icon-512.png",
+            "sizes": "512x512",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/Icon-maskable-192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "maskable"
+        },
+        {
+            "src": "icons/Icon-maskable-512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "maskable"
+        }
+    ]
+}
