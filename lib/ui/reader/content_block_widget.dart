@@ -7,10 +7,10 @@ import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Hiển thị từng khối nội dung chuẩn Apple Books + tô sáng câu/từ đang nghe chuẩn LaziBook:
-/// - Thẻ `<p>` căn đều hai bên và thụt đầu dòng chuẩn file gốc
+/// - Thẻ `<p>` căn đều hai bên và thụt đầu dòng chuẩn file gốc (hỗ trợ tách lát cắt giữa các trang)
 /// - Blockquote, Khung Kinh Thánh (scriptureBox), Thơ, Tham khảo chọn lọc học thuật
 /// - Hình ảnh PNG hiển thị trực tiếp KHÔNG khung/viền, KHÔNG tên file, nền đồng nhất Sáng/Sepia/Tối
-/// - Số chú thích 1, 2, 3 nhô nhẹ sát chữ, không ngoặc vuông, không gạch chân
+/// - Số chú thích 1, 2, 3 (từ `<a href="#...">`, `<sup>`, `[1]`, `¹²³`) nhô nhẹ sát chữ, chạm là mở popup đầy đủ nội dung
 /// - Tô sáng câu & từ theo thời gian thực khi nghe Audio LaziBook
 class ContentBlockWidget extends StatelessWidget {
   const ContentBlockWidget({
@@ -28,6 +28,10 @@ class ContentBlockWidget extends StatelessWidget {
     required this.onFootnoteTap,
     required this.onBlockActionTap,
     required this.onListenFromBlock,
+    this.startChar = 0,
+    this.endChar,
+    this.isContinuation = false,
+    this.maxImageHeight = 260.0,
   });
 
   final ContentBlock block;
@@ -43,6 +47,32 @@ class ContentBlockWidget extends StatelessWidget {
   final void Function(BookFootnote footnote) onFootnoteTap;
   final void Function(ContentBlock block, int blockIndex) onBlockActionTap;
   final void Function(int blockIndex, int sentenceIndex) onListenFromBlock;
+  final int startChar;
+  final int? endChar;
+  final bool isContinuation;
+  final double maxImageHeight;
+
+  static const _superDigitMap = {
+    '⁰': '0',
+    '¹': '1',
+    '²': '2',
+    '³': '3',
+    '⁴': '4',
+    '⁵': '5',
+    '⁶': '6',
+    '⁷': '7',
+    '⁸': '8',
+    '⁹': '9',
+  };
+
+  static final RegExp _inlineFootnoteMarkerRe = RegExp(
+    r'\[\^?(\d{1,3})\]|([¹²³⁴⁵⁶⁷⁸⁹][⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2})',
+  );
+
+  int get _safeStart => startChar.clamp(0, block.text.length);
+  int get _safeEnd => (endChar ?? block.text.length).clamp(_safeStart, block.text.length);
+  bool get _isSliced => _safeStart > 0 || _safeEnd < block.text.length;
+  String get _visibleText => block.text.substring(_safeStart, _safeEnd);
 
   TextStyle _baseTextStyle({
     double sizeDelta = 0,
@@ -65,10 +95,16 @@ class ContentBlockWidget extends StatelessWidget {
       ? TextAlign.justify
       : TextAlign.left;
 
-  bool get _isAudioActiveHere =>
-      activeSentence != null &&
-      activeSentence!.chapterIndex == chapterIndex &&
-      activeSentence!.blockIndex == blockIndex;
+  bool get _isAudioActiveHere {
+    if (activeSentence == null) return false;
+    if (activeSentence!.chapterIndex != chapterIndex ||
+        activeSentence!.blockIndex != blockIndex) {
+      return false;
+    }
+    if (!_isSliced) return true;
+    return activeSentence!.endOffset > _safeStart &&
+        activeSentence!.startOffset < _safeEnd;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -94,7 +130,7 @@ class ContentBlockWidget extends StatelessWidget {
           child: GestureDetector(
             onTap: () => onBlockActionTap(block, blockIndex),
             child: Text(
-              block.text,
+              _visibleText,
               textAlign: block.centered ? TextAlign.center : TextAlign.left,
               style: _baseTextStyle(
                 sizeDelta: 5,
@@ -110,7 +146,7 @@ class ContentBlockWidget extends StatelessWidget {
           child: GestureDetector(
             onTap: () => onBlockActionTap(block, blockIndex),
             child: Text(
-              block.text,
+              _visibleText,
               style: _baseTextStyle(
                 sizeDelta: 2.5,
                 weight: FontWeight.w700,
@@ -123,7 +159,7 @@ class ContentBlockWidget extends StatelessWidget {
         return Padding(
           padding: const EdgeInsets.only(top: 14, bottom: 8),
           child: Text(
-            block.text,
+            _visibleText,
             style: _baseTextStyle(
               sizeDelta: 1,
               weight: FontWeight.w600,
@@ -132,6 +168,9 @@ class ContentBlockWidget extends StatelessWidget {
         );
 
       case ContentBlockType.scriptureBox:
+        final showReference = block.reference != null &&
+            block.reference!.isNotEmpty &&
+            _safeEnd >= block.text.length;
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: GestureDetector(
@@ -158,8 +197,7 @@ class ContentBlockWidget extends StatelessWidget {
                     textAlign: TextAlign.left,
                     indent: false,
                   ),
-                  if (block.reference != null &&
-                      block.reference!.isNotEmpty) ...[
+                  if (showReference) ...[
                     const SizedBox(height: 10),
                     Align(
                       alignment: Alignment.centerRight,
@@ -233,7 +271,6 @@ class ContentBlockWidget extends StatelessWidget {
         );
 
       case ContentBlockType.bibliography:
-        // Tham khảo chọn lọc chuẩn học thuật: thụt lề treo (hanging indent) + in nghiêng tên tác phẩm
         return Padding(
           padding: const EdgeInsets.only(left: 20, bottom: 10),
           child: GestureDetector(
@@ -258,7 +295,7 @@ class ContentBlockWidget extends StatelessWidget {
             child: _buildSpokenOrRichText(
               style: _baseTextStyle(),
               textAlign: block.centered ? TextAlign.center : _paragraphAlign,
-              indent: block.indentFirstLine && !block.centered,
+              indent: block.indentFirstLine && !block.centered && !isContinuation,
             ),
           ),
         );
@@ -284,15 +321,191 @@ class ContentBlockWidget extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 14),
       child: Center(
-        child: ColorFiltered(
-          colorFilter: palette.preset == ReadingThemePreset.sepia ||
-                  palette.preset == ReadingThemePreset.warmPaper
-              ? ColorFilter.mode(palette.background, BlendMode.multiply)
-              : const ColorFilter.mode(Colors.transparent, BlendMode.dst),
-          child: img,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxImageHeight),
+          child: ColorFiltered(
+            colorFilter: palette.preset == ReadingThemePreset.sepia ||
+                    palette.preset == ReadingThemePreset.warmPaper
+                ? ColorFilter.mode(palette.background, BlendMode.multiply)
+                : const ColorFilter.mode(Colors.transparent, BlendMode.dst),
+            child: img,
+          ),
         ),
       ),
     );
+  }
+
+  BookFootnote? _resolveFootnote(String? footnoteId, String rawLabel) {
+    final cleanLabel = rawLabel.replaceAll('[', '').replaceAll(']', '').trim();
+    final normalizedDigits = _digitsOf(cleanLabel);
+
+    if (footnoteId != null && footnoteId.isNotEmpty) {
+      final raw = footnoteId.trim();
+      final noHash = raw.replaceFirst('#', '');
+      final afterHash = raw.contains('#') ? raw.split('#').last : noHash;
+      final candidates = [
+        raw,
+        noHash,
+        afterHash,
+        raw.toLowerCase(),
+        noHash.toLowerCase(),
+        afterHash.toLowerCase(),
+      ];
+      for (final key in candidates) {
+        final hit = footnotes[key];
+        if (hit != null && hit.plainText.trim().isNotEmpty) return hit;
+      }
+      final idDigits = _digitsOf(afterHash);
+      if (idDigits.isNotEmpty) {
+        final byIdNum = _lookupByNumber(idDigits);
+        if (byIdNum != null) return byIdNum;
+      }
+    }
+
+    if (normalizedDigits.isNotEmpty) {
+      final byLabelNum = _lookupByNumber(normalizedDigits);
+      if (byLabelNum != null) return byLabelNum;
+    }
+
+    return null;
+  }
+
+  BookFootnote? _lookupByNumber(String digits) {
+    for (final key in [
+      'fn$digits',
+      'ftn$digits',
+      '_ftn$digits',
+      'note$digits',
+      'endnote$digits',
+      'en$digits',
+      'n$digits',
+      digits,
+    ]) {
+      final hit = footnotes[key];
+      if (hit != null && hit.plainText.trim().isNotEmpty) return hit;
+    }
+    for (final fn in footnotes.values) {
+      if (fn.numberLabel == digits && fn.plainText.trim().isNotEmpty) {
+        return fn;
+      }
+    }
+    return null;
+  }
+
+  String _digitsOf(String input) {
+    final buf = StringBuffer();
+    for (final rune in input.runes) {
+      final ch = String.fromCharCode(rune);
+      if (_superDigitMap.containsKey(ch)) {
+        buf.write(_superDigitMap[ch]);
+      } else if (rune >= 48 && rune <= 57) {
+        buf.write(ch);
+      }
+    }
+    return buf.toString();
+  }
+
+  WidgetSpan _buildFootnoteSpan(String label, BookFootnote fn, TextStyle style) {
+    final cleanLabel = label.replaceAll('[', '').replaceAll(']', '').trim();
+    return WidgetSpan(
+      alignment: PlaceholderAlignment.top,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onFootnoteTap(fn),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(2, 0, 4, 2),
+          child: Text(
+            cleanLabel.isEmpty ? fn.numberLabel : cleanLabel,
+            style: style.copyWith(
+              fontSize: ((style.fontSize ?? 18) * 0.68).clamp(11.0, 16.0),
+              fontWeight: FontWeight.w700,
+              color: palette.accent,
+              height: 1.05,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _appendTextWithInlineFootnotes({
+    required String text,
+    required TextStyle baseStyle,
+    required TextStyle? spanStyle,
+    required List<InlineSpan> out,
+    GestureRecognizer? recognizer,
+  }) {
+    if (text.isEmpty) return;
+    if (footnotes.isEmpty || !_inlineFootnoteMarkerRe.hasMatch(text)) {
+      out.add(TextSpan(text: text, style: spanStyle, recognizer: recognizer));
+      return;
+    }
+
+    var cursor = 0;
+    for (final m in _inlineFootnoteMarkerRe.allMatches(text)) {
+      final bracketDigits = m.group(1);
+      final superDigits = m.group(2);
+      final digits = bracketDigits ?? _digitsOf(superDigits ?? '');
+      final fn = _lookupByNumber(digits);
+      if (fn == null) continue;
+
+      if (m.start > cursor) {
+        out.add(
+          TextSpan(
+            text: text.substring(cursor, m.start),
+            style: spanStyle,
+            recognizer: recognizer,
+          ),
+        );
+      }
+      out.add(_buildFootnoteSpan(digits, fn, baseStyle));
+      cursor = m.end;
+    }
+    if (cursor < text.length) {
+      out.add(
+        TextSpan(
+          text: text.substring(cursor),
+          style: spanStyle,
+          recognizer: recognizer,
+        ),
+      );
+    }
+  }
+
+  List<InlineSegment> _slicedRichSegments(List<InlineSegment> segments) {
+    if (!_isSliced) return segments;
+    final out = <InlineSegment>[];
+    var pos = 0;
+    for (final seg in segments) {
+      final segLen = seg.text.length;
+      final segStart = pos;
+      final segEnd = pos + segLen;
+      pos = segEnd;
+
+      if (seg.footnoteId != null) {
+        // Giữ lại dấu chú thích nếu vị trí của nó nằm trong lát cắt trang hiện tại
+        if (segStart >= _safeStart && segStart <= _safeEnd) {
+          out.add(seg);
+        }
+        continue;
+      }
+
+      if (segEnd <= _safeStart || segStart >= _safeEnd) continue;
+      final localStart = (_safeStart - segStart).clamp(0, segLen);
+      final localEnd = (_safeEnd - segStart).clamp(localStart, segLen);
+      if (localEnd > localStart) {
+        out.add(
+          InlineSegment(
+            text: seg.text.substring(localStart, localEnd),
+            bold: seg.bold,
+            italic: seg.italic,
+            footnoteId: seg.footnoteId,
+            linkUrl: seg.linkUrl,
+          ),
+        );
+      }
+    }
+    return out;
   }
 
   Widget _buildSpokenOrRichText({
@@ -304,89 +517,86 @@ class ContentBlockWidget extends StatelessWidget {
 
     // 1. Khi LaziBook Audio đang đọc đúng đoạn này -> tô sáng chính xác câu & từ đang đọc!
     if (_isAudioActiveHere && activeSentence != null) {
-      return RichText(
-        textAlign: textAlign,
-        text: TextSpan(
+      return Text.rich(
+        TextSpan(
           style: style,
           children: _buildAudioHighlightedSpans(
             indentPrefix: indentPrefix,
-            fullText: block.text,
+            visibleText: _visibleText,
+            sliceStart: _safeStart,
             sentence: activeSentence!,
             style: style,
           ),
         ),
+        textAlign: textAlign,
       );
     }
 
     // 2. Nếu có richSegments (in đậm, in nghiêng, số chú thích superscript 1, 2, 3)
     if (block.richSegments != null && block.richSegments!.isNotEmpty) {
-      final spans = <InlineSpan>[];
-      if (indentPrefix.isNotEmpty) {
-        spans.add(TextSpan(text: indentPrefix));
-      }
-      for (var i = 0; i < block.richSegments!.length; i++) {
-        final seg = block.richSegments![i];
-        if (seg.footnoteId != null) {
-          final fn = footnotes[seg.footnoteId] ??
-              footnotes['fn${seg.text}'] ??
-              BookFootnote(
-                id: seg.footnoteId!,
-                numberLabel: seg.text,
-                plainText: 'Ghi chú tham khảo mục ${seg.text}.',
-              );
-          // Số chú thích nhô nhẹ sát chữ trước đó, không ngoặc vuông, không gạch chân, đúng 1 khoảng trắng sau số
-          spans.add(
-            WidgetSpan(
-              alignment: PlaceholderAlignment.top,
-              child: GestureDetector(
-                onTap: () => onFootnoteTap(fn),
-                child: Padding(
-                  padding: const EdgeInsets.only(left: 1, right: 3),
-                  child: Transform.translate(
-                    offset: const Offset(0, -3),
-                    child: Text(
-                      seg.text,
-                      style: style.copyWith(
-                        fontSize: (style.fontSize ?? 18) * 0.66,
-                        fontWeight: FontWeight.w700,
-                        color: palette.accent,
-                        height: 1.0,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-        } else {
-          spans.add(
-            TextSpan(
-              text: seg.text,
-              style: style.copyWith(
-                fontWeight: seg.bold ? FontWeight.w700 : style.fontWeight,
-                fontStyle: seg.italic ? FontStyle.italic : style.fontStyle,
-                backgroundColor: _matchingHighlightColor(seg.text),
-              ),
-            ),
-          );
+      final slicedSegs = _slicedRichSegments(block.richSegments!);
+      if (slicedSegs.isNotEmpty) {
+        final spans = <InlineSpan>[];
+        if (indentPrefix.isNotEmpty) {
+          spans.add(TextSpan(text: indentPrefix));
         }
+        for (final seg in slicedSegs) {
+          if (seg.footnoteId != null) {
+            final resolved = _resolveFootnote(seg.footnoteId, seg.text) ??
+                BookFootnote(
+                  id: seg.footnoteId!,
+                  numberLabel: seg.text,
+                  plainText:
+                      'Chú thích mục ${seg.text} (không tìm thấy nội dung chú thích trong tệp sách gốc).',
+                );
+            spans.add(_buildFootnoteSpan(seg.text, resolved, style));
+          } else {
+            final segStyle = style.copyWith(
+              fontWeight: seg.bold ? FontWeight.w700 : style.fontWeight,
+              fontStyle: seg.italic ? FontStyle.italic : style.fontStyle,
+              backgroundColor: _matchingHighlightColor(seg.text),
+            );
+            _appendTextWithInlineFootnotes(
+              text: seg.text,
+              baseStyle: style,
+              spanStyle: segStyle,
+              out: spans,
+            );
+          }
+        }
+        return Text.rich(
+          TextSpan(style: style, children: spans),
+          textAlign: textAlign,
+        );
       }
-      return RichText(
-        textAlign: textAlign,
-        text: TextSpan(style: style, children: spans),
-      );
     }
 
-    // 3. Đoạn văn chuẩn (hỗ trợ tô sáng highlight Apple Books + chạm từng câu để nghe)
+    // 3. Đoạn văn chuẩn (hỗ trợ tô sáng highlight Apple Books + nhận diện chú thích [1], ¹²³)
+    final visibleText = _visibleText;
     final sentences = TextUtils.splitBlockIntoSentences(
-      text: block.text,
+      text: visibleText,
       chapterIndex: chapterIndex,
       blockIndex: blockIndex,
     );
     final blockHighlight = _blockHighlightColor();
 
     if (sentences.isEmpty) {
-      return Text('$indentPrefix${block.text}', style: style, textAlign: textAlign);
+      final fallbackSpans = <InlineSpan>[];
+      if (indentPrefix.isNotEmpty) {
+        fallbackSpans.add(TextSpan(text: indentPrefix));
+      }
+      _appendTextWithInlineFootnotes(
+        text: visibleText,
+        baseStyle: style,
+        spanStyle: blockHighlight != null
+            ? style.copyWith(backgroundColor: blockHighlight)
+            : null,
+        out: fallbackSpans,
+      );
+      return Text.rich(
+        TextSpan(style: style, children: fallbackSpans),
+        textAlign: textAlign,
+      );
     }
 
     final spans = <InlineSpan>[];
@@ -398,36 +608,45 @@ class ContentBlockWidget extends StatelessWidget {
     for (var i = 0; i < sentences.length; i++) {
       final s = sentences[i];
       if (s.startOffset > cursor) {
-        spans.add(TextSpan(text: block.text.substring(cursor, s.startOffset)));
+        _appendTextWithInlineFootnotes(
+          text: visibleText.substring(cursor, s.startOffset),
+          baseStyle: style,
+          spanStyle: null,
+          out: spans,
+        );
       }
-      final idx = i;
-      spans.add(
-        TextSpan(
-          text: block.text.substring(s.startOffset, s.endOffset),
-          style: blockHighlight != null
-              ? style.copyWith(backgroundColor: blockHighlight)
-              : null,
-          recognizer: LongPressGestureRecognizer()
-            ..onLongPress = () => onBlockActionTap(block, blockIndex),
-        ),
+      final recognizer = LongPressGestureRecognizer()
+        ..onLongPress = () => onBlockActionTap(block, blockIndex);
+      _appendTextWithInlineFootnotes(
+        text: visibleText.substring(s.startOffset, s.endOffset),
+        baseStyle: style,
+        spanStyle: blockHighlight != null
+            ? style.copyWith(backgroundColor: blockHighlight)
+            : null,
+        out: spans,
+        recognizer: recognizer,
       );
       cursor = s.endOffset;
-      // Suppress unused local variable warning cleanly
-      if (idx < 0) break;
     }
-    if (cursor < block.text.length) {
-      spans.add(TextSpan(text: block.text.substring(cursor)));
+    if (cursor < visibleText.length) {
+      _appendTextWithInlineFootnotes(
+        text: visibleText.substring(cursor),
+        baseStyle: style,
+        spanStyle: null,
+        out: spans,
+      );
     }
 
-    return RichText(
+    return Text.rich(
+      TextSpan(style: style, children: spans),
       textAlign: textAlign,
-      text: TextSpan(style: style, children: spans),
     );
   }
 
   List<InlineSpan> _buildAudioHighlightedSpans({
     required String indentPrefix,
-    required String fullText,
+    required String visibleText,
+    required int sliceStart,
     required SpokenSentence sentence,
     required TextStyle style,
   }) {
@@ -435,54 +654,55 @@ class ContentBlockWidget extends StatelessWidget {
     if (indentPrefix.isNotEmpty) {
       spans.add(TextSpan(text: indentPrefix));
     }
-    final sStart = sentence.startOffset.clamp(0, fullText.length);
-    final sEnd = sentence.endOffset.clamp(sStart, fullText.length);
+    final localStart = (sentence.startOffset - sliceStart).clamp(0, visibleText.length);
+    final localEnd = (sentence.endOffset - sliceStart).clamp(localStart, visibleText.length);
 
-    if (sStart > 0) {
-      spans.add(TextSpan(text: fullText.substring(0, sStart)));
+    if (localStart > 0) {
+      spans.add(TextSpan(text: visibleText.substring(0, localStart)));
     }
 
-    final sentenceText = fullText.substring(sStart, sEnd);
-    final wStart = activeWordStart.clamp(0, sentenceText.length);
-    final wEnd = activeWordEnd.clamp(wStart, sentenceText.length);
+    final visibleSentence = visibleText.substring(localStart, localEnd);
+    final sentenceTrimOffset = (sliceStart - sentence.startOffset).clamp(0, sentence.text.length);
+    final wStart = (activeWordStart - sentenceTrimOffset).clamp(0, visibleSentence.length);
+    final wEnd = (activeWordEnd - sentenceTrimOffset).clamp(wStart, visibleSentence.length);
 
     if (wEnd > wStart) {
       if (wStart > 0) {
         spans.add(
           TextSpan(
-            text: sentenceText.substring(0, wStart),
+            text: visibleSentence.substring(0, wStart),
             style: style.copyWith(backgroundColor: palette.audioHighlightBg),
           ),
         );
       }
       spans.add(
         TextSpan(
-          text: sentenceText.substring(wStart, wEnd),
+          text: visibleSentence.substring(wStart, wEnd),
           style: style.copyWith(
             backgroundColor: palette.audioWordBg,
             fontWeight: FontWeight.w600,
           ),
         ),
       );
-      if (wEnd < sentenceText.length) {
+      if (wEnd < visibleSentence.length) {
         spans.add(
           TextSpan(
-            text: sentenceText.substring(wEnd),
+            text: visibleSentence.substring(wEnd),
             style: style.copyWith(backgroundColor: palette.audioHighlightBg),
           ),
         );
       }
-    } else {
+    } else if (visibleSentence.isNotEmpty) {
       spans.add(
         TextSpan(
-          text: sentenceText,
+          text: visibleSentence,
           style: style.copyWith(backgroundColor: palette.audioHighlightBg),
         ),
       );
     }
 
-    if (sEnd < fullText.length) {
-      spans.add(TextSpan(text: fullText.substring(sEnd)));
+    if (localEnd < visibleText.length) {
+      spans.add(TextSpan(text: visibleText.substring(localEnd)));
     }
     return spans;
   }
@@ -500,8 +720,7 @@ class ContentBlockWidget extends StatelessWidget {
     for (final h in highlights) {
       if (h.chapterIndex == chapterIndex &&
           h.blockIndex == blockIndex &&
-          (segmentText.contains(h.selectedText) ||
-              h.selectedText.contains(segmentText.trim()))) {
+          h.selectedText.contains(segmentText.trim())) {
         return h.color.swatchColor(palette.preset.isDark);
       }
     }

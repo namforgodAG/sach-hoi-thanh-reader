@@ -610,6 +610,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                         pageWidth: singlePageWidth,
                         pageHeight: constraints.maxHeight,
                         settings: settings,
+                        textScaler: MediaQuery.textScalerOf(context),
                       );
                       _currentPages = pages;
 
@@ -667,6 +668,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                             chapter: chapter,
                             slice: slice,
                             totalPages: pages.length,
+                            pageHeight: constraints.maxHeight,
                             activeSentence: activeSentence,
                           );
                         },
@@ -841,30 +843,35 @@ class _ReaderScreenState extends State<ReaderScreen> {
     required BookChapter chapter,
     required ReaderPageSlice slice,
     required int totalPages,
+    required double pageHeight,
     required dynamic activeSentence,
   }) {
     final palette = widget.palette;
+    final readerSettings = widget.library.readerSettings;
+    final usableHeight = (pageHeight - 54.0).clamp(180.0, 2200.0);
+    final imgCap = (usableHeight * 0.56).clamp(120.0, 260.0);
+
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 680),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(22, 12, 22, 10),
+          padding: const EdgeInsets.fromLTRB(22, 10, 22, 8),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // Chế độ lật trang chỉ hiển thị đúng nội dung vừa khít 1 màn hình của thiết bị (không cuộn dọc)
               Expanded(
-                child: SingleChildScrollView(
-                  physics: const ClampingScrollPhysics(),
+                child: ClipRect(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      for (final bIdx in slice.blockIndices)
+                      for (final frag in slice.fragments)
                         ContentBlockWidget(
-                          block: chapter.blocks[bIdx],
-                          blockIndex: bIdx,
+                          block: chapter.blocks[frag.blockIndex],
+                          blockIndex: frag.blockIndex,
                           chapterIndex: _chapterIndex,
                           palette: palette,
-                          settings: widget.library.readerSettings,
+                          settings: readerSettings,
                           footnotes: book.footnotes,
                           highlights: widget.library.highlights
                               .where((h) => h.bookId == book.id)
@@ -872,11 +879,18 @@ class _ReaderScreenState extends State<ReaderScreen> {
                           activeSentence: activeSentence,
                           activeWordStart: widget.audio.activeWordStart,
                           activeWordEnd: widget.audio.activeWordEnd,
+                          startChar: frag.startChar,
+                          endChar: frag.endChar,
+                          isContinuation: frag.isContinuation,
+                          maxImageHeight: imgCap,
                           onFootnoteTap: (fn) => FootnotePopup.show(
                             context,
                             footnote: fn,
                             palette: palette,
-                            baseFontSize: widget.library.readerSettings.fontSize,
+                            baseFontSize: readerSettings.fontSize,
+                            fontFamily: readerSettings.fontFamily.fontFamilyName,
+                            fontFamilyFallback:
+                                readerSettings.fontFamily.fallbackFonts,
                           ),
                           onBlockActionTap: _showBlockActionMenu,
                           onListenFromBlock: (bIndex, sIndex) {
@@ -930,6 +944,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     required dynamic activeSentence,
   }) {
     final palette = widget.palette;
+    final readerSettings = widget.library.readerSettings;
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onTap: () => setState(() => _chromeVisible = !_chromeVisible),
@@ -973,7 +988,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 blockIndex: index,
                 chapterIndex: _chapterIndex,
                 palette: palette,
-                settings: widget.library.readerSettings,
+                settings: readerSettings,
                 footnotes: book.footnotes,
                 highlights: widget.library.highlights
                     .where((h) => h.bookId == book.id)
@@ -985,7 +1000,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   context,
                   footnote: fn,
                   palette: palette,
-                  baseFontSize: widget.library.readerSettings.fontSize,
+                  baseFontSize: readerSettings.fontSize,
+                  fontFamily: readerSettings.fontFamily.fontFamilyName,
+                  fontFamilyFallback: readerSettings.fontFamily.fallbackFonts,
                 ),
                 onBlockActionTap: _showBlockActionMenu,
                 onListenFromBlock: (bIndex, sIndex) {

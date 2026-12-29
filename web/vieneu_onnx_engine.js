@@ -82,6 +82,7 @@
     sVe: null,
     sDec: null,
     voicesFloat32: null,
+    thucDoanFloat32: null,
     nullCtx: null,
     nullMask: null,
     g2pDict: null,
@@ -448,6 +449,30 @@
           voicesBytes.byteLength / 4
         );
 
+        // Nạp giọng Thục Đoan (Nữ Miền Nam kể chuyện) đã đóng gói sẵn trong ứng dụng (51 KB)
+        try {
+          const tdUrl = new URL('thuc_doan_v3_nano.bin', document.baseURI).href;
+          let tdBuf = null;
+          if (cache) {
+            const hit = await cache.match(tdUrl);
+            if (hit) tdBuf = await hit.arrayBuffer();
+          }
+          if (!tdBuf) {
+            const tdResp = await fetch(tdUrl);
+            if (tdResp.ok) {
+              tdBuf = await tdResp.arrayBuffer();
+              if (cache) {
+                try {
+                  await cache.put(tdUrl, new Response(tdBuf.slice(0)));
+                } catch (_) {}
+              }
+            }
+          }
+          if (tdBuf && tdBuf.byteLength === STRIDE_FLOATS * 4) {
+            state.thucDoanFloat32 = new Float32Array(tdBuf);
+          }
+        } catch (_) {}
+
         emitProgress('loading', 0.92, 'Đang nạp 4 mô hình .onnx VieNeu-TTS...');
         const opts = { executionProviders: ['wasm'] };
         state.sText = await ort.InferenceSession.create(
@@ -491,7 +516,7 @@
         emitProgress(
           'ready',
           1.0,
-          'VieNeu-TTS ONNX (.onnx) đã sẵn sàng 100% trên thiết bị!'
+          'Giọng Thục Đoan VieNeu-TTS ONNX (.onnx) đã sẵn sàng 100% trên thiết bị!'
         );
         return true;
       } catch (err) {
@@ -510,8 +535,16 @@
     if (!ok) return '';
 
     const ort = window.ort;
-    const slot = VOICE_SLOTS[voiceKey] !== undefined ? VOICE_SLOTS[voiceKey] : VOICE_SLOTS.adam;
-    const { spk, style } = getVoiceSlot(slot);
+    let spk, style;
+    if (voiceKey === 'thuc_doan' && state.thucDoanFloat32) {
+      spk = state.thucDoanFloat32.subarray(0, 192);
+      style = state.thucDoanFloat32.subarray(192, STRIDE_FLOATS);
+    } else {
+      const slot = VOICE_SLOTS[voiceKey] !== undefined ? VOICE_SLOTS[voiceKey] : VOICE_SLOTS.ai_han;
+      const v = getVoiceSlot(slot);
+      spk = v.spk;
+      style = v.style;
+    }
     const { spk: nullSpk, style: nullStyle } = getVoiceSlot(VOICE_SLOTS.null_cfg);
 
     const phonemes = state.g2pDict.phonemizeVietnamese(text);

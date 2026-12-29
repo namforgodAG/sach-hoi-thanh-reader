@@ -429,13 +429,13 @@ class LaziBookAudioController extends ChangeNotifier {
       return;
     }
 
-    // 1. ƯU TIÊN CAO NHẤT: VieNeu-TTS v3 Nano `.onnx` 100% trên thiết bị (độc lập thiết bị!)
+    // 1. ƯU TIÊN CAO NHẤT: VieNeu-TTS v3 Nano `.onnx` 100% trên thiết bị (Thục Đoan, Ái Hân, Adam... độc lập thiết bị!)
     if (voice.engine == VoiceEngineType.onnxOffline && _enablePlatformPlugins) {
       _isSynthesizing = true;
       notifyListeners();
       final b64Wav = await VieNeuOnnxBridge.synthesizeBase64Wav(
         text: spokenText,
-        voiceKey: voice.onnxVoiceKey ?? 'ai_han',
+        voiceKey: voice.onnxVoiceKey ?? 'thuc_doan',
         speed: speed,
       );
       if (token != _playbackToken || !_isPlaying) return;
@@ -451,6 +451,9 @@ class LaziBookAudioController extends ChangeNotifier {
           _onCurrentSentenceCompleted(token);
         }
         return;
+      } else if (_onnxProgress.status == 'error') {
+        _statusBanner = _onnxProgress.message;
+        notifyListeners();
       }
     }
 
@@ -693,7 +696,7 @@ class LaziBookAudioController extends ChangeNotifier {
       notifyListeners();
       final b64 = await VieNeuOnnxBridge.synthesizeBase64Wav(
         text: sampleLine,
-        voiceKey: voice.onnxVoiceKey ?? 'ai_han',
+        voiceKey: voice.onnxVoiceKey ?? 'thuc_doan',
         speed: 1.0,
       );
       _isSynthesizing = false;

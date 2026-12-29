@@ -64,7 +64,17 @@ class VoiceProfile {
   }
 
   static const List<VoiceProfile> catalog = [
-    // 1. Giọng VieNeu-TTS v3 Nano (.onnx) — chạy 100% trên ứng dụng, KHÔNG lệ thuộc thiết bị
+    // 1. Giọng VieNeu-TTS v3 Nano (.onnx) — chạy 100% trực tiếp trên máy, KHÔNG lệ thuộc thiết bị
+    VoiceProfile(
+      id: 'vieneu_onnx_thuc_doan',
+      name: 'Thục Đoan (Nữ Miền Nam)',
+      gender: 'Nữ',
+      region: VoiceRegion.southVn,
+      engine: VoiceEngineType.onnxOffline,
+      description: 'Giọng nữ miền Nam kể chuyện VieNeu-TTS .onnx cài trực tiếp vào máy (100% độc lập thiết bị)',
+      isTurbo: true,
+      onnxVoiceKey: 'thuc_doan',
+    ),
     VoiceProfile(
       id: 'vieneu_onnx_ai_han',
       name: 'Ái Hân (Nữ Miền Nam)',
@@ -133,18 +143,18 @@ class VoiceProfile {
     ),
     VoiceProfile(
       id: 'vieneu_thuc_doan',
-      name: 'Thục Đoan',
+      name: 'Thục Đoan (Server 48kHz)',
       gender: 'Nữ',
       region: VoiceRegion.southVn,
       engine: VoiceEngineType.vieNeuServer,
-      description: 'Giọng nữ Sài Gòn trong trẻo qua server VieNeu-TTS cục bộ',
+      description: 'Giọng nữ Sài Gòn 48kHz qua server VieNeu-TTS cục bộ (tự dùng bản ONNX trên máy khi ngoại tuyến)',
       isTurbo: true,
-      pitch: 1.08,
+      pitch: 1.0,
       serverVoiceKey: 'thuc_doan',
-      onnxVoiceKey: 'ai_han',
+      onnxVoiceKey: 'thuc_doan',
     ),
 
-    // 3. Giọng dự phòng của hệ điều hành (chỉ dùng khi chưa tải gói ONNX)
+    // 3. Giọng dự phòng của hệ điều hành (chỉ dùng khi người dùng tự chọn)
     VoiceProfile(
       id: 'device_south_female',
       name: 'Giọng máy (Nữ)',
@@ -219,7 +229,7 @@ extension AmbientSoundTypeX on AmbientSoundType {
 
 class AudioSettings {
   const AudioSettings({
-    this.primaryVoiceId = 'vieneu_onnx_ai_han',
+    this.primaryVoiceId = 'vieneu_onnx_thuc_doan',
     this.enableDialogueVoice = true,
     this.dialogueVoiceId = 'vieneu_onnx_adam',
     this.defaultSpeed = AppConstants.defaultAudioSpeed,
@@ -299,7 +309,7 @@ class AudioSettings {
     final rawSpeeds = json['perBookSpeeds'] as Map<String, dynamic>? ?? const {};
     return AudioSettings(
       primaryVoiceId:
-          json['primaryVoiceId'] as String? ?? 'vieneu_onnx_ai_han',
+          json['primaryVoiceId'] as String? ?? 'vieneu_onnx_thuc_doan',
       enableDialogueVoice: json['enableDialogueVoice'] as bool? ?? true,
       dialogueVoiceId:
           json['dialogueVoiceId'] as String? ?? 'vieneu_onnx_adam',

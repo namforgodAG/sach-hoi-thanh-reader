@@ -15,65 +15,82 @@ class FootnotePopup {
     required BookFootnote footnote,
     required ReadingPalette palette,
     required double baseFontSize,
+    String? fontFamily,
+    List<String>? fontFamilyFallback,
   }) {
+    final displayText = footnote.plainText.trim().isNotEmpty
+        ? footnote.plainText.trim()
+        : 'Không có nội dung chi tiết cho mục tham chiếu ${footnote.numberLabel}.';
+
     return showDialog<void>(
       context: context,
       barrierDismissible: true,
-      barrierColor: Colors.black.withValues(alpha: 0.35),
-      builder: (ctx) => Dialog(
-        backgroundColor: palette.footnoteCardBg,
-        elevation: 14,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: BorderSide(color: palette.divider, width: 1),
-        ),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 14, 12, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Align(
-                  alignment: Alignment.topRight,
-                  child: IconButton(
-                    tooltip: 'Đóng',
-                    onPressed: () => Navigator.pop(ctx),
-                    icon: Icon(
-                      Icons.close_rounded,
-                      color: palette.textSecondary,
-                      size: 22,
-                    ),
-                    constraints: const BoxConstraints(
-                      minWidth: 44,
-                      minHeight: 44,
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(right: 10),
-                  child: RichText(
-                    text: TextSpan(
-                      style: TextStyle(
-                        color: palette.textPrimary,
-                        fontSize: (baseFontSize - 2).clamp(14.0, 20.0),
-                        height: 1.52,
+      barrierColor: Colors.black.withValues(alpha: 0.38),
+      builder: (ctx) {
+        final maxDialogHeight = MediaQuery.of(ctx).size.height * 0.65;
+        return Dialog(
+          backgroundColor: palette.footnoteCardBg,
+          surfaceTintColor: Colors.transparent,
+          elevation: 14,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 28),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+            side: BorderSide(color: palette.divider, width: 1),
+          ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 460,
+              maxHeight: maxDialogHeight,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 10, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Align(
+                    alignment: Alignment.topRight,
+                    child: IconButton(
+                      tooltip: 'Đóng',
+                      onPressed: () => Navigator.pop(ctx),
+                      icon: Icon(
+                        Icons.close_rounded,
+                        color: palette.textSecondary,
+                        size: 22,
                       ),
-                      children: _buildFormattedSpans(
-                        footnote.plainText,
-                        footnote.italicParts,
-                        palette,
+                      constraints: const BoxConstraints(
+                        minWidth: 44,
+                        minHeight: 44,
                       ),
                     ),
                   ),
-                ),
-              ],
+                  Flexible(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.only(right: 10),
+                      child: Text.rich(
+                        TextSpan(
+                          style: TextStyle(
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: fontFamilyFallback,
+                            color: palette.textPrimary,
+                            fontSize: (baseFontSize - 1.5).clamp(14.5, 20.5),
+                            height: 1.54,
+                          ),
+                          children: _buildFormattedSpans(
+                            displayText,
+                            footnote.italicParts,
+                            palette,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 

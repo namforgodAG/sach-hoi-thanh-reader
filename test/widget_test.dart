@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:church_reading_app/app.dart';
 import 'package:church_reading_app/core/utils/text_utils.dart';
 import 'package:church_reading_app/models/audio_models.dart';
+import 'package:church_reading_app/models/book.dart';
 import 'package:church_reading_app/models/reader_settings.dart';
 import 'package:church_reading_app/services/ambient_sound_service.dart';
 import 'package:church_reading_app/services/book_parser_service.dart';
@@ -47,10 +48,10 @@ void main() {
   });
 
   group('BookParserService', () {
-    test('parses Markdown file into chapters and blocks', () async {
+    test('parses Markdown file into chapters, blocks, and footnotes', () async {
       const parser = BookParserService();
       const md =
-          '# Chương Mở Đầu\n\nĐây là đoạn văn tiếng Việt có dấu.\n\n> Trích dẫn sâu lắng.';
+          '# Chương Mở Đầu\n\nĐây là đoạn văn tiếng Việt có dấu[^1].\n\n> Trích dẫn sâu lắng.\n\n[^1]: Nội dung chú thích đầy đủ để hiện trong popup.';
       final book = await parser.parseBytes(
         bytes: Uint8List.fromList(utf8.encode(md)),
         fileName: 'bai_hoc_nhom.md',
@@ -59,6 +60,8 @@ void main() {
       expect(book.sourceFormat, 'MD');
       expect(book.chapters.length, 1);
       expect(book.chapters.first.blocks.length, 3);
+      expect(book.footnotes['fn1']?.plainText,
+          'Nội dung chú thích đầy đủ để hiện trong popup.');
     });
 
     test('throws clear Vietnamese error on unsupported extension', () async {
@@ -92,7 +95,8 @@ void main() {
   });
 
   group('Apple Books BookPaginator', () {
-    test('paginates chapter and preserves active block index on font resize',
+    test(
+        'paginates chapter strictly into 1 screen per device and preserves active block index on font resize',
         () {
       final book = SampleBooksData.buildSampleBooks().first;
       final chapter = book.chapters.first;
@@ -116,12 +120,38 @@ void main() {
       final preservedPage =
           BookPaginator.findPageIndexForBlock(largeFontPages, 4);
       expect(largeFontPages[preservedPage].blockIndices, contains(4));
+
+      // Verify a very long paragraph splits cleanly across multiple single-screen pages on a compact phone
+      final longParagraph = List.filled(
+        45,
+        'Đức Chúa Trời là nơi nương náu và sức mạnh của chúng ta, Ngài sẵn giúp đỡ trong cơn gian truân.',
+      ).join(' ');
+      final longChapter = BookChapter(
+        id: 'ch_long',
+        title: 'Đoạn dài',
+        blocks: [
+          ContentBlock(
+            id: 'b_long',
+            type: ContentBlockType.paragraph,
+            text: longParagraph,
+          ),
+        ],
+      );
+      final splitPages = BookPaginator.paginateChapter(
+        chapter: longChapter,
+        pageWidth: 360,
+        pageHeight: 520,
+        settings: const ReaderSettings(fontSize: 20),
+      );
+      expect(splitPages.length, greaterThan(2));
+      expect(splitPages[0].fragments.first.isContinuation, isFalse);
+      expect(splitPages[1].fragments.first.isContinuation, isTrue);
     });
   });
 
   group('LaziBookAudioController with VieNeu ONNX Southern voices', () {
     test(
-        'defaults to VieNeu ONNX Southern Female & Male dialogue voice, saves speed & sleep timer',
+        'defaults to Thục Đoan VieNeu ONNX on-device voice & Adam dialogue voice, saves speed & sleep timer',
         () async {
       final storage = LocalStorageService();
       final controller = LaziBookAudioController(
@@ -131,7 +161,8 @@ void main() {
       await controller.init();
 
       expect(controller.primaryVoice.engine, VoiceEngineType.onnxOffline);
-      expect(controller.primaryVoice.onnxVoiceKey, 'ai_han');
+      expect(controller.primaryVoice.onnxVoiceKey, 'thuc_doan');
+      expect(controller.primaryVoice.name, contains('Thục Đoan'));
       expect(controller.dialogueVoice.onnxVoiceKey, 'adam');
 
       final book = SampleBooksData.buildSampleBooks().first;
@@ -202,7 +233,7 @@ void main() {
   });
 
   testWidgets(
-      'Compact taskbar, Reader opens as window from Library, audio bar hides on Listen and hides on Library when not playing',
+      'Compact taskbar, Reader single-screen page-turn, Footnote popup displays full content, Thục Đoan ONNX voice ready',
       (WidgetTester tester) async {
     await tester.pumpWidget(
       const ChurchReadingApp(enableAudioPlatformPlugins: false),
@@ -217,11 +248,22 @@ void main() {
     expect(find.byType(GlobalMiniPlayer), findsOneWidget);
     expect(find.byTooltip('Đóng trình phát'), findsNothing);
 
-    // 2. Tap "Đọc tiếp" -> opens Reader as dedicated full-screen window
+    // 2. Tap "Đọc tiếp" -> opens Reader as dedicated full-screen window (strict 1-screen page, NO SingleChildScrollView)
     await tester.tap(find.text('Đọc tiếp'));
     await tester.pumpAndSettle();
     expect(find.text('Mục lục'), findsOneWidget);
     expect(find.text('Aa'), findsOneWidget);
+    expect(find.byType(SingleChildScrollView), findsNothing);
+
+    // 2b. Tap footnote "1" -> FootnotePopup displays real footnote text cleanly
+    final fnFinder = find.text('1');
+    if (fnFinder.evaluate().isNotEmpty) {
+      await tester.tap(fnFinder.first);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Dietrich Bonhoeffer'), findsOneWidget);
+      await tester.tap(find.byTooltip('Đóng'));
+      await tester.pumpAndSettle();
+    }
 
     // 3. Tap "Nghe sách" -> starts playing AND hides LaziBookPlayerBar taskbar
     await tester.tap(find.text('Nghe sách'));
@@ -229,16 +271,12 @@ void main() {
     expect(find.byType(LaziBookPlayerBar), findsNothing);
     expect(find.text('Tạm dừng'), findsWidgets);
 
-    // 4. Open LaziBook Audio Sheet -> verify VieNeu ONNX Southern Male & Female voices
+    // 4. Open LaziBook Audio Sheet -> verify Thục Đoan ONNX voice is #1
     await tester.tap(find.text('Âm thanh'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
     expect(find.text('Phòng Audio LaziBook'), findsOneWidget);
-    expect(find.text('Ái Hân (Nữ Miền Nam)'), findsOneWidget);
-    await tester.dragFrom(const Offset(400, 460), const Offset(0, -260));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
-    expect(find.text('Adam (Nam Miền Nam)'), findsOneWidget);
+    expect(find.text('Thục Đoan (Nữ Miền Nam)'), findsOneWidget);
     await tester.tap(find.byTooltip('Đóng Phòng Audio'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));

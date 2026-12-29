@@ -184,7 +184,46 @@ class BookParserService {
       coverBase64 = base64Encode(fileMap[coverHref]!.content as List<int>);
     }
 
-    // 3. Spine order -> Chapters & footnotes
+    // 3. Collect footnotes across ALL HTML/XHTML files (including endnotes files outside spine)
+    final htmlFiles = fileMap.entries
+        .where((e) {
+          final lower = e.key.toLowerCase();
+          return lower.endsWith('.xhtml') ||
+              lower.endsWith('.html') ||
+              lower.endsWith('.htm');
+        })
+        .toList();
+
+    final referencedTargets = <String>{};
+    final htmlStrings = <String, String>{};
+    final hrefAnchorRe = RegExp(
+      r'''href\s*=\s*["']([^"']*#([^"'#\s]+))["']''',
+      caseSensitive: false,
+    );
+    for (final entry in htmlFiles) {
+      final raw = utf8.decode(entry.value.content as List<int>, allowMalformed: true);
+      htmlStrings[entry.key] = raw;
+      for (final m in hrefAnchorRe.allMatches(raw)) {
+        final targetId = Uri.decodeFull(m.group(2) ?? '').trim();
+        if (targetId.isNotEmpty) {
+          referencedTargets.add(targetId);
+          referencedTargets.add(targetId.toLowerCase());
+        }
+      }
+    }
+
+    final footnotes = <String, BookFootnote>{};
+    for (final entry in htmlStrings.entries) {
+      final fileBase = entry.key.split('/').last;
+      _extractFootnotesFromHtmlDocument(
+        html: entry.value,
+        fileBaseName: fileBase,
+        referencedTargets: referencedTargets,
+        out: footnotes,
+      );
+    }
+
+    // 4. Spine order -> Chapters
     final spineHrefs = <String>[];
     for (final itemref in opfXml.findAllElements('itemref')) {
       final idref = itemref.getAttribute('idref');
@@ -195,13 +234,13 @@ class BookParserService {
 
     final chapters = <BookChapter>[];
     final hrefToChapterIndex = <String, int>{};
-    final footnotes = <String, BookFootnote>{};
 
     for (var i = 0; i < spineHrefs.length; i++) {
       final href = spineHrefs[i];
       final file = fileMap[href];
       if (file == null) continue;
-      final html = utf8.decode(file.content as List<int>, allowMalformed: true);
+      final html = htmlStrings[href] ??
+          utf8.decode(file.content as List<int>, allowMalformed: true);
       final parsed = _parseXhtmlChapter(
         html: html,
         chapterIndex: chapters.length,
@@ -210,6 +249,7 @@ class BookParserService {
             : '',
         fileMap: fileMap,
         footnotesOut: footnotes,
+        referencedTargets: referencedTargets,
       );
       if (parsed.blocks.isEmpty) continue;
       hrefToChapterIndex[href] = chapters.length;
@@ -223,7 +263,7 @@ class BookParserService {
       );
     }
 
-    // 4. Multi-level TOC from NCX or NAV
+    // 5. Multi-level TOC from NCX or NAV
     var toc = <TocEntry>[];
     if (ncxHref != null && fileMap.containsKey(ncxHref)) {
       toc = _parseNcxToc(
@@ -273,6 +313,7 @@ class BookParserService {
     required String chapterDir,
     required Map<String, ArchiveFile> fileMap,
     required Map<String, BookFootnote> footnotesOut,
+    required Set<String> referencedTargets,
   }) {
     final blocks = <ContentBlock>[];
     String? chapterTitle;
@@ -281,7 +322,7 @@ class BookParserService {
     try {
       final doc = XmlDocument.parse(html);
       final body = doc.findAllElements('body').firstOrNull ?? doc.rootElement;
-      _collectFootnotesFromXml(body, footnotesOut);
+      _collectFootnotesFromXml(body, footnotesOut, referencedTargets: referencedTargets);
       _walkXmlBlocks(
         element: body,
         chapterIndex: chapterIndex,
@@ -295,13 +336,19 @@ class BookParserService {
           .replaceAll(RegExp(r'<script[\s\S]*?</script>', caseSensitive: false), '')
           .replaceAll(RegExp(r'<style[\s\S]*?</style>', caseSensitive: false), '');
       final pMatches = RegExp(
-        r'<(h1|h2|h3|p|blockquote)[^>]*>([\s\S]*?)</\1>',
+        r'<(h1|h2|h3|p|blockquote|li)([^>]*)>([\s\S]*?)</\1>',
         caseSensitive: false,
       ).allMatches(cleaned);
       var bIdx = 0;
       for (final m in pMatches) {
         final tag = (m.group(1) ?? 'p').toLowerCase();
-        final text = _decodeHtmlEntities(_stripHtmlTags(m.group(2) ?? '')).trim();
+        final attrs = (m.group(2) ?? '').toLowerCase();
+        final innerHtml = m.group(3) ?? '';
+        if (attrs.contains('footnote') || attrs.contains('endnote')) {
+          continue;
+        }
+        final richSegs = _extractInlineSegmentsFromRawHtml(innerHtml);
+        final text = _decodeHtmlEntities(_stripHtmlTags(innerHtml)).trim();
         if (text.isEmpty) continue;
         final type = switch (tag) {
           'h1' => ContentBlockType.heading1,
@@ -320,6 +367,9 @@ class BookParserService {
             text: text,
             centered: tag == 'h1',
             indentFirstLine: type == ContentBlockType.paragraph,
+            richSegments: richSegs.any((s) => s.footnoteId != null || s.italic || s.bold)
+                ? richSegs
+                : null,
           ),
         );
       }
@@ -332,37 +382,271 @@ class BookParserService {
     );
   }
 
-  void _collectFootnotesFromXml(
-    XmlElement root,
-    Map<String, BookFootnote> out,
-  ) {
-    for (final el in root.descendants.whereType<XmlElement>()) {
-      final id = el.getAttribute('id') ?? '';
-      final epubType = el.getAttribute('epub:type') ?? el.getAttribute('type') ?? '';
-      final cls = el.getAttribute('class') ?? '';
-      if (id.isNotEmpty &&
-          (epubType.contains('footnote') ||
-              epubType.contains('note') ||
-              cls.contains('footnote') ||
-              id.toLowerCase().startsWith('fn') ||
-              id.toLowerCase().startsWith('note'))) {
-        final txt = el.innerText.replaceAll(RegExp(r'\s+'), ' ').trim();
+  void _extractFootnotesFromHtmlDocument({
+    required String html,
+    required String fileBaseName,
+    required Set<String> referencedTargets,
+    required Map<String, BookFootnote> out,
+  }) {
+    try {
+      final doc = XmlDocument.parse(html);
+      final body = doc.findAllElements('body').firstOrNull ?? doc.rootElement;
+      _collectFootnotesFromXml(
+        body,
+        out,
+        fileBaseName: fileBaseName,
+        referencedTargets: referencedTargets,
+      );
+      return;
+    } catch (_) {
+      // Malformed HTML fallback: extract elements with id="..." or <a id="..."> inside <p>/<li>/<aside>/<div>
+      final blockRe = RegExp(
+        r'<(aside|li|p|div|dd)([^>]*)>([\s\S]*?)</\1>',
+        caseSensitive: false,
+      );
+      final idRe = RegExp(r'''(?:id|name)\s*=\s*["']([^"']+)["']''', caseSensitive: false);
+      for (final m in blockRe.allMatches(html)) {
+        final attrs = m.group(2) ?? '';
+        final inner = m.group(3) ?? '';
+        final blockIds = <String>[
+          for (final im in idRe.allMatches(attrs)) (im.group(1) ?? '').trim(),
+          for (final im in idRe.allMatches(inner)) (im.group(1) ?? '').trim(),
+        ].where((id) => id.isNotEmpty).toList();
+        if (blockIds.isEmpty) continue;
+
+        final lowerAttrs = attrs.toLowerCase();
+        final isFnBlock = lowerAttrs.contains('footnote') ||
+            lowerAttrs.contains('endnote') ||
+            lowerAttrs.contains('rearnote') ||
+            blockIds.any((id) =>
+                referencedTargets.contains(id) ||
+                referencedTargets.contains(id.toLowerCase()) ||
+                _looksLikeFootnoteId(id));
+        if (!isFnBlock) continue;
+
+        // Avoid capturing huge container divs holding multiple paragraphs
+        if ((m.group(1) ?? '').toLowerCase() == 'div' &&
+            RegExp(r'<(p|li|aside)\b', caseSensitive: false).hasMatch(inner)) {
+          continue;
+        }
+
+        final txt = _cleanFootnoteText(_decodeHtmlEntities(_stripHtmlTags(inner)));
         if (txt.isEmpty) continue;
-        final italics = el
-            .findAllElements('em')
-            .followedBy(el.findAllElements('i'))
-            .map((e) => e.innerText.trim())
+
+        final italics = RegExp(r'<(?:em|i)[^>]*>([\s\S]*?)</(?:em|i)>', caseSensitive: false)
+            .allMatches(inner)
+            .map((im) => _decodeHtmlEntities(_stripHtmlTags(im.group(1) ?? '')).trim())
             .where((e) => e.isNotEmpty)
             .toList();
-        final numMatch = RegExp(r'(\d+)').firstMatch(id);
-        out[id] = BookFootnote(
-          id: id,
-          numberLabel: numMatch?.group(1) ?? '${out.length + 1}',
-          plainText: txt,
-          italicParts: italics,
-        );
+
+        for (final id in blockIds) {
+          _registerFootnote(
+            out: out,
+            id: id,
+            fileBaseName: fileBaseName,
+            plainText: txt,
+            italics: italics,
+          );
+        }
       }
     }
+  }
+
+  bool _looksLikeFootnoteId(String id) {
+    final l = id.toLowerCase();
+    return l.startsWith('fn') ||
+        l.startsWith('_fn') ||
+        l.startsWith('ftn') ||
+        l.startsWith('_ftn') ||
+        l.startsWith('note') ||
+        l.startsWith('endnote') ||
+        l.startsWith('footnote') ||
+        RegExp(r'^(en|n|c\d+n|ch\d+[_-]?n)\d+$').hasMatch(l) ||
+        l.contains('footnote') ||
+        l.contains('endnote');
+  }
+
+  String _cleanFootnoteText(String raw) {
+    var txt = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    // Bỏ mũi tên quay lại ở đầu/cuối (↑, ↩, ⤴) và dấu lặp số chú thích đầu dòng như "[1] " hoặc "1. "
+    txt = txt.replaceFirst(RegExp(r'^[↑↩⤴^]+\s*'), '');
+    txt = txt.replaceFirst(RegExp(r'^\[?\d{1,3}\]?[\.\)\:]?\s+'), '');
+    txt = txt.replaceFirst(RegExp(r'\s*[↑↩⤴]+$'), '').trim();
+    return txt;
+  }
+
+  void _registerFootnote({
+    required Map<String, BookFootnote> out,
+    required String id,
+    required String plainText,
+    required List<String> italics,
+    String fileBaseName = '',
+  }) {
+    if (id.isEmpty || plainText.isEmpty) return;
+    final numMatch = RegExp(r'(\d+)').firstMatch(id);
+    final numLabel = numMatch?.group(1) ?? '${out.length + 1}';
+    final fn = BookFootnote(
+      id: id,
+      numberLabel: numLabel,
+      plainText: plainText,
+      italicParts: italics,
+    );
+    out[id] = fn;
+    out.putIfAbsent(id.toLowerCase(), () => fn);
+    if (fileBaseName.isNotEmpty) {
+      out.putIfAbsent('$fileBaseName#$id', () => fn);
+    }
+    if (numMatch != null) {
+      out.putIfAbsent('fn$numLabel', () => fn);
+    }
+  }
+
+  void _collectFootnotesFromXml(
+    XmlElement root,
+    Map<String, BookFootnote> out, {
+    String fileBaseName = '',
+    Set<String> referencedTargets = const {},
+  }) {
+    const blockTags = {'p', 'li', 'aside', 'dd', 'blockquote', 'div'};
+
+    for (final el in root.descendants.whereType<XmlElement>()) {
+      final id = (el.getAttribute('id') ?? el.getAttribute('name') ?? '').trim();
+      if (id.isEmpty) continue;
+
+      final tag = el.name.local.toLowerCase();
+      final epubType = (el.getAttribute('epub:type') ?? el.getAttribute('type') ?? '').toLowerCase();
+      final role = (el.getAttribute('role') ?? '').toLowerCase();
+      final cls = (el.getAttribute('class') ?? '').toLowerCase();
+
+      final isReferenced = referencedTargets.contains(id) ||
+          referencedTargets.contains(id.toLowerCase());
+      final isExplicitFootnote = epubType.contains('footnote') ||
+          epubType.contains('endnote') ||
+          epubType.contains('rearnote') ||
+          epubType.contains('note') ||
+          role.contains('footnote') ||
+          role.contains('endnote') ||
+          cls.contains('footnote') ||
+          cls.contains('endnote') ||
+          cls.contains('ftn') ||
+          _looksLikeFootnoteId(id);
+
+      if (!isExplicitFootnote && !isReferenced) continue;
+      // Ignore back-reference anchors in the body text (e.g. id="fnref1" or epub:type="noteref")
+      if (epubType.contains('noteref') ||
+          role.contains('noteref') ||
+          id.toLowerCase().contains('ref')) {
+        continue;
+      }
+
+      // If the id is placed on an inline anchor (<a id="ftn1">1</a> or <span id="fn1">),
+      // climb up to the enclosing paragraph/list-item/aside to extract the FULL footnote text!
+      XmlElement contentEl = el;
+      final ownText = el.innerText.replaceAll(RegExp(r'\s+'), ' ').trim();
+      final isTinyMarker = ownText.isEmpty ||
+          ownText.length <= 8 &&
+              RegExp(r'^[\[\(\s]*[\d\*†‡a-zA-Z↑↩\.\)\]]*[\]\)\s]*$').hasMatch(ownText);
+
+      if (!blockTags.contains(tag) || isTinyMarker) {
+        XmlNode? parent = el.parent;
+        while (parent is XmlElement) {
+          final pTag = parent.name.local.toLowerCase();
+          if (pTag == 'body' || pTag == 'html') break;
+          if (blockTags.contains(pTag)) {
+            final hasNestedBlocks = pTag == 'div' &&
+                parent.children.whereType<XmlElement>().any(
+                      (c) => const {'p', 'li', 'aside', 'div'}.contains(c.name.local.toLowerCase()),
+                    );
+            if (!hasNestedBlocks) {
+              contentEl = parent;
+              break;
+            }
+          }
+          parent = parent.parent;
+        }
+      }
+
+      // Skip huge section containers that wrap multiple paragraphs/headings
+      if (contentEl.name.local.toLowerCase() == 'div' &&
+          contentEl.findAllElements('p').length > 3) {
+        continue;
+      }
+
+      final txt = _cleanFootnoteText(contentEl.innerText);
+      if (txt.isEmpty) continue;
+
+      final italics = contentEl
+          .findAllElements('em')
+          .followedBy(contentEl.findAllElements('i'))
+          .map((e) => e.innerText.replaceAll(RegExp(r'\s+'), ' ').trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+
+      _registerFootnote(
+        out: out,
+        id: id,
+        fileBaseName: fileBaseName,
+        plainText: txt,
+        italics: italics,
+      );
+    }
+  }
+
+  List<InlineSegment> _extractInlineSegmentsFromRawHtml(String rawHtml) {
+    final segments = <InlineSegment>[];
+    final tokenRe = RegExp(
+      r'<(sup|a)([^>]*)>([\s\S]*?)</\1>|<(em|i|strong|b)[^>]*>([\s\S]*?)</\4>',
+      caseSensitive: false,
+    );
+    var cursor = 0;
+    for (final m in tokenRe.allMatches(rawHtml)) {
+      if (m.start > cursor) {
+        final plain = _decodeHtmlEntities(_stripHtmlTags(rawHtml.substring(cursor, m.start)));
+        if (plain.isNotEmpty) {
+          segments.add(InlineSegment(text: plain));
+        }
+      }
+      final tag = (m.group(1) ?? m.group(4) ?? '').toLowerCase();
+      if (tag == 'sup' || tag == 'a') {
+        final attrs = m.group(2) ?? '';
+        final inner = m.group(3) ?? '';
+        final label = _decodeHtmlEntities(_stripHtmlTags(inner))
+            .trim()
+            .replaceAll('[', '')
+            .replaceAll(']', '');
+        final hrefMatch = RegExp(
+          r'''href\s*=\s*["']([^"']*#([^"'#\s]+))["']''',
+          caseSensitive: false,
+        ).firstMatch('$attrs $inner');
+        if (hrefMatch != null && label.isNotEmpty) {
+          final targetId = Uri.decodeFull(hrefMatch.group(2) ?? '');
+          segments.add(InlineSegment(text: label, footnoteId: targetId));
+        } else if (tag == 'sup' && label.isNotEmpty) {
+          segments.add(InlineSegment(text: label, footnoteId: 'fn$label'));
+        } else if (label.isNotEmpty) {
+          segments.add(InlineSegment(text: label));
+        }
+      } else {
+        final inner = _decodeHtmlEntities(_stripHtmlTags(m.group(5) ?? ''));
+        if (inner.isNotEmpty) {
+          segments.add(
+            InlineSegment(
+              text: inner,
+              bold: tag == 'strong' || tag == 'b',
+              italic: tag == 'em' || tag == 'i',
+            ),
+          );
+        }
+      }
+      cursor = m.end;
+    }
+    if (cursor < rawHtml.length) {
+      final tail = _decodeHtmlEntities(_stripHtmlTags(rawHtml.substring(cursor)));
+      if (tail.isNotEmpty) {
+        segments.add(InlineSegment(text: tail));
+      }
+    }
+    return segments;
   }
 
   void _walkXmlBlocks({
@@ -377,7 +661,12 @@ class BookParserService {
       final tag = child.name.local.toLowerCase();
       final cls = (child.getAttribute('class') ?? '').toLowerCase();
       final epubType = (child.getAttribute('epub:type') ?? '').toLowerCase();
-      if (epubType.contains('footnote') || cls.contains('footnote')) {
+      final role = (child.getAttribute('role') ?? '').toLowerCase();
+      if (epubType.contains('footnote') ||
+          epubType.contains('endnote') ||
+          role.contains('footnote') ||
+          cls.contains('footnote') ||
+          cls.contains('endnote')) {
         continue;
       }
 
@@ -754,13 +1043,66 @@ class BookParserService {
           'Tệp Word (.docx) không đúng định dạng chuẩn.',
         ),
       );
+
+      // Thu thập chú thích từ word/footnotes.xml và word/endnotes.xml nếu có
+      final footnotes = <String, BookFootnote>{};
+      for (final noteFileName in ['word/footnotes.xml', 'word/endnotes.xml']) {
+        final noteFile = archive.files.where((f) => f.name == noteFileName).firstOrNull;
+        if (noteFile == null) continue;
+        try {
+          final nXml = XmlDocument.parse(
+            utf8.decode(noteFile.content as List<int>, allowMalformed: true),
+          );
+          final noteTag = noteFileName.contains('endnotes') ? 'endnote' : 'footnote';
+          for (final noteEl in nXml.findAllElements(noteTag)) {
+            final noteId = noteEl.getAttribute('w:id') ?? noteEl.getAttribute('id') ?? '';
+            if (noteId.isEmpty || noteId == '-1' || noteId == '0') continue;
+            final txt = noteEl
+                .findAllElements('t')
+                .map((e) => e.innerText)
+                .join()
+                .replaceAll(RegExp(r'\s+'), ' ')
+                .trim();
+            if (txt.isEmpty) continue;
+            _registerFootnote(
+              out: footnotes,
+              id: 'fn$noteId',
+              plainText: txt,
+              italics: const [],
+            );
+          }
+        } catch (_) {}
+      }
+
       final xml = XmlDocument.parse(
         utf8.decode(docFile.content as List<int>, allowMalformed: true),
       );
       final blocks = <ContentBlock>[];
       var idx = 0;
       for (final p in xml.findAllElements('p')) {
-        final text = p.findAllElements('t').map((e) => e.innerText).join().trim();
+        final segments = <InlineSegment>[];
+        final textBuf = StringBuffer();
+        for (final r in p.findElements('r')) {
+          final rPr = r.findElements('rPr').firstOrNull;
+          final isBold = rPr?.findElements('b').isNotEmpty ?? false;
+          final isItalic = rPr?.findElements('i').isNotEmpty ?? false;
+          final fnRef = r.findElements('footnoteReference').firstOrNull ??
+              r.findElements('endnoteReference').firstOrNull;
+          if (fnRef != null) {
+            final refId = fnRef.getAttribute('w:id') ?? fnRef.getAttribute('id') ?? '';
+            if (refId.isNotEmpty) {
+              segments.add(InlineSegment(text: refId, footnoteId: 'fn$refId'));
+              textBuf.write('[$refId]');
+              continue;
+            }
+          }
+          final t = r.findAllElements('t').map((e) => e.innerText).join();
+          if (t.isNotEmpty) {
+            segments.add(InlineSegment(text: t, bold: isBold, italic: isItalic));
+            textBuf.write(t);
+          }
+        }
+        final text = textBuf.toString().trim();
         if (text.isEmpty) continue;
         final pStyle = p
                 .findAllElements('pStyle')
@@ -779,6 +1121,9 @@ class BookParserService {
             type: type,
             text: text,
             indentFirstLine: type == ContentBlockType.paragraph,
+            richSegments: segments.any((s) => s.footnoteId != null || s.bold || s.italic)
+                ? segments
+                : null,
           ),
         );
       }
@@ -795,6 +1140,7 @@ class BookParserService {
           BookChapter(id: 'docx_ch_0', title: fallbackTitle, blocks: blocks),
         ],
         toc: [TocEntry(id: 'docx_toc_0', title: fallbackTitle, chapterIndex: 0)],
+        footnotes: footnotes,
         sourceFormat: 'DOCX',
         localFilePath: localPath,
         isSample: false,
@@ -824,6 +1170,7 @@ class BookParserService {
 
     final chapters = <BookChapter>[];
     final toc = <TocEntry>[];
+    final footnotes = <String, BookFootnote>{};
     var currentTitle = fallbackTitle;
     var currentBlocks = <ContentBlock>[];
 
@@ -846,11 +1193,24 @@ class BookParserService {
       currentBlocks = [];
     }
 
+    final fnDefRe = RegExp(r'^\[\^?(\d{1,3})\]:\s*(.+)$', dotAll: true);
     final chunks = normalized.split(RegExp(r'\n\s*\n+'));
     var idx = 0;
     for (final raw in chunks) {
       final trimmed = raw.trim();
       if (trimmed.isEmpty) continue;
+      final fnMatch = fnDefRe.firstMatch(trimmed);
+      if (fnMatch != null) {
+        final numStr = fnMatch.group(1)!;
+        final fnText = fnMatch.group(2)!.replaceAll('\n', ' ').trim();
+        _registerFootnote(
+          out: footnotes,
+          id: 'fn$numStr',
+          plainText: fnText,
+          italics: const [],
+        );
+        continue;
+      }
       if (isMarkdown && trimmed.startsWith('# ')) {
         flushChapter();
         currentTitle = trimmed.substring(2).trim();
@@ -901,6 +1261,7 @@ class BookParserService {
       category: 'Sách đã nhập',
       chapters: chapters,
       toc: toc,
+      footnotes: footnotes,
       sourceFormat: format,
       localFilePath: localPath,
       isSample: false,

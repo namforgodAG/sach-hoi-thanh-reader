@@ -1,7 +1,11 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:church_reading_app/services/vieneu_onnx_bridge.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
@@ -9,24 +13,31 @@ const _modelBase =
     'https://huggingface.co/geminicuasoc/ai-free/resolve/main/vieneu-v3-nano';
 
 const _onnxFiles = [
-  'text_encoder.onnx',
-  'duration_predictor.onnx',
-  'vector_estimator.onnx',
-  'vector_estimator.data0',
-  'vector_estimator.data1',
-  'codec_decoder.onnx',
-  'codec_decoder.data0',
-  'codec_decoder.data1',
-  'voices_v3_nano.bin',
-  'sea_g2p.bin.gz',
+  ('text_encoder.onnx', 13340087),
+  ('duration_predictor.onnx', 367551),
+  ('vector_estimator.onnx', 282270),
+  ('vector_estimator.data0', 39878656),
+  ('vector_estimator.data1', 37748736),
+  ('codec_decoder.onnx', 74657),
+  ('codec_decoder.data0', 39198720),
+  ('codec_decoder.data1', 10485760),
+  ('voices_v3_nano.bin', 623616),
+  ('sea_g2p.bin.gz', 15133303),
 ];
+
+const _onnxChannel = MethodChannel('com.hoithanh.church_reading_app/vieneu_onnx');
 
 void Function(VieNeuOnnxProgress)? _listener;
 VieNeuOnnxProgress _lastStatus = const VieNeuOnnxProgress(
   status: 'not_installed',
   progress: 0.0,
-  message: 'Tải gói VieNeu-TTS v3 Nano (.onnx) 157 MB về máy để dùng ngoại tuyến',
+  message: 'Sẵn sàng cài đặt giọng Thục Đoan VieNeu-TTS (.onnx) 100% trực tiếp vào máy',
 );
+
+bool _nativeEngineLoaded = false;
+Future<bool>? _installFuture;
+AudioPlayer? _onnxAudioPlayer;
+Completer<bool>? _playCompleter;
 
 void _emit(VieNeuOnnxProgress p) {
   _lastStatus = p;
@@ -50,33 +61,86 @@ Future<Directory> _onnxDir() async {
   return sub;
 }
 
-/// Tải và lưu toàn bộ 10 tệp `.onnx` + `voices_v3_nano.bin` + `sea_g2p.bin.gz` về máy (Android/iOS).
-Future<bool> installAndLoadOnnx() async {
+/// Giải nén tệp nhúng giọng Thục Đoan (`assets/voices/thuc_doan_v3_nano.bin`, 51 KB) vào thư mục mô hình trên máy.
+Future<void> _ensureThucDoanAsset(Directory dir) async {
+  final dst = File('${dir.path}/thuc_doan_v3_nano.bin');
+  if (await dst.exists() && await dst.length() == 51968) return;
+  try {
+    final bd = await rootBundle.load('assets/voices/thuc_doan_v3_nano.bin');
+    await dst.writeAsBytes(
+      bd.buffer.asUint8List(bd.offsetInBytes, bd.lengthInBytes),
+      flush: true,
+    );
+  } catch (_) {}
+}
+
+/// Tải 1 lần toàn bộ 10 tệp `.onnx` + `voices_v3_nano.bin` + `sea_g2p.bin.gz` về bộ nhớ máy
+/// và nạp trực tiếp vào ONNX Runtime Android (chạy 100% ngoại tuyến không lệ thuộc thiết bị).
+Future<bool> installAndLoadOnnx() {
+  if (_nativeEngineLoaded) return Future.value(true);
+  _installFuture ??= _runInstallAndLoadOnnx().whenComplete(() {
+    _installFuture = null;
+  });
+  return _installFuture!;
+}
+
+Future<bool> _runInstallAndLoadOnnx() async {
   try {
     final dir = await _onnxDir();
+    await _ensureThucDoanAsset(dir);
+
+    final totalBytes = _onnxFiles.fold<int>(0, (s, f) => s + f.$2);
+    var downloadedBytes = 0;
+
+    // Đếm trước dung lượng các tệp đã tải sẵn trên máy
+    for (final (name, expectedSize) in _onnxFiles) {
+      final f = File('${dir.path}/$name');
+      if (await f.exists() && await f.length() > 0) {
+        downloadedBytes += expectedSize;
+      }
+    }
+
     final client = http.Client();
     try {
       for (var i = 0; i < _onnxFiles.length; i++) {
-        final name = _onnxFiles[i];
+        final (name, expectedSize) = _onnxFiles[i];
         final file = File('${dir.path}/$name');
-        if (!await file.exists() || await file.length() == 0) {
-          _emit(
-            VieNeuOnnxProgress(
-              status: 'downloading',
-              progress: i / _onnxFiles.length,
-              message:
-                  'Đang tải $name (${i + 1}/${_onnxFiles.length})...',
-            ),
-          );
-          final req = http.Request('GET', Uri.parse('$_modelBase/$name'));
-          final resp = await client.send(req);
-          if (resp.statusCode != 200) {
-            throw Exception('HTTP ${resp.statusCode} khi tải $name');
-          }
-          final sink = file.openWrite();
-          await resp.stream.pipe(sink);
-          await sink.close();
+        if (await file.exists() && await file.length() > 0) {
+          continue;
         }
+        final tmpFile = File('${dir.path}/$name.part');
+        final req = http.Request('GET', Uri.parse('$_modelBase/$name'));
+        final resp = await client.send(req);
+        if (resp.statusCode != 200) {
+          throw Exception('HTTP ${resp.statusCode} khi tải $name');
+        }
+        final sink = tmpFile.openWrite();
+        var fileGot = 0;
+        var lastReportMs = 0;
+        await for (final chunk in resp.stream) {
+          sink.add(chunk);
+          fileGot += chunk.length;
+          final nowMs = DateTime.now().millisecondsSinceEpoch;
+          if (nowMs - lastReportMs > 180) {
+            lastReportMs = nowMs;
+            final totalGot = downloadedBytes + fileGot;
+            final pct = (totalGot / totalBytes).clamp(0.0, 1.0);
+            final mbDone = (totalGot / (1024 * 1024)).toStringAsFixed(1);
+            final mbAll = (totalBytes / (1024 * 1024)).toStringAsFixed(0);
+            _emit(
+              VieNeuOnnxProgress(
+                status: 'downloading',
+                progress: pct * 0.88,
+                message:
+                    'Đang cài giọng Thục Đoan VieNeu ONNX: $mbDone / $mbAll MB (${(pct * 100).round()}%)',
+              ),
+            );
+          }
+        }
+        await sink.flush();
+        await sink.close();
+        await tmpFile.rename(file.path);
+        downloadedBytes += expectedSize;
       }
     } finally {
       client.close();
@@ -84,9 +148,36 @@ Future<bool> installAndLoadOnnx() async {
 
     _emit(
       const VieNeuOnnxProgress(
+        status: 'loading',
+        progress: 0.94,
+        message: 'Đang nạp mô hình VieNeu-TTS (.onnx) trực tiếp trên máy...',
+      ),
+    );
+
+    if (Platform.isAndroid) {
+      final ok = await _onnxChannel.invokeMethod<bool>('initEngine', {
+        'modelDir': dir.path,
+      });
+      if (ok == true) {
+        _nativeEngineLoaded = true;
+        _emit(
+          const VieNeuOnnxProgress(
+            status: 'ready',
+            progress: 1.0,
+            message: 'Giọng Thục Đoan VieNeu ONNX đã cài trực tiếp trên máy 100%!',
+            isReady: true,
+          ),
+        );
+        return true;
+      }
+      throw Exception('Không khởi tạo được ONNX Runtime trên thiết bị.');
+    }
+
+    _emit(
+      const VieNeuOnnxProgress(
         status: 'ready',
         progress: 1.0,
-        message: 'Đã tải đủ bộ .onnx VieNeu-TTS v3 Nano cục bộ trên thiết bị.',
+        message: 'Đã lưu trọn bộ .onnx VieNeu-TTS v3 Nano cục bộ trên thiết bị.',
         isReady: true,
       ),
     );
@@ -96,7 +187,7 @@ Future<bool> installAndLoadOnnx() async {
       VieNeuOnnxProgress(
         status: 'error',
         progress: 0.0,
-        message: 'Chưa tải được gói VieNeu ONNX: $e',
+        message: 'Chưa tải được gói VieNeu ONNX (cần mạng lần đầu): $e',
       ),
     );
     return false;
@@ -108,13 +199,73 @@ Future<String> synthesizeBase64Wav({
   required String voiceKey,
   required double speed,
 }) async {
-  // Native mobile FFI runtime hook: falls back cleanly if native ORT C-library is not linked
+  if (Platform.environment.containsKey('FLUTTER_TEST')) return '';
+  if (!Platform.isAndroid) return '';
+
+  final ready = await installAndLoadOnnx();
+  if (!ready) return '';
+
+  try {
+    final dir = await _onnxDir();
+    final tmpDir = await getTemporaryDirectory();
+    final outFile = File(
+      '${tmpDir.path}/vieneu_tts_${DateTime.now().microsecondsSinceEpoch}.wav',
+    );
+    final ok = await _onnxChannel.invokeMethod<bool>('synthesizeToFile', {
+      'modelDir': dir.path,
+      'text': text,
+      'voiceKey': voiceKey,
+      'speed': speed,
+      'outputPath': outFile.path,
+    });
+    if (ok == true && await outFile.exists() && await outFile.length() > 44) {
+      final bytes = await outFile.readAsBytes();
+      try {
+        await outFile.delete();
+      } catch (_) {}
+      return base64Encode(bytes);
+    }
+  } catch (_) {}
   return '';
 }
 
-Future<bool> playBase64Wav(String base64Wav) async => false;
+Future<bool> playBase64Wav(String base64Wav) async {
+  if (base64Wav.isEmpty) return false;
+  stopPlayback();
+  try {
+    final bytes = base64Decode(base64Wav);
+    final player = _onnxAudioPlayer ??= AudioPlayer(playerId: 'vieneu_onnx_native');
+    await player.setReleaseMode(ReleaseMode.stop);
 
-void stopPlayback() {}
+    final completer = Completer<bool>();
+    _playCompleter = completer;
+
+    late StreamSubscription<void> sub;
+    sub = player.onPlayerComplete.listen((_) {
+      sub.cancel();
+      if (!completer.isCompleted) {
+        completer.complete(true);
+      }
+    });
+
+    await player.play(BytesSource(bytes, mimeType: 'audio/wav'));
+    final result = await completer.future;
+    await sub.cancel();
+    return result;
+  } catch (_) {
+    return false;
+  }
+}
+
+void stopPlayback() {
+  if (_playCompleter != null && !_playCompleter!.isCompleted) {
+    _playCompleter!.complete(false);
+  }
+  _playCompleter = null;
+  try {
+    _onnxAudioPlayer?.stop();
+  } catch (_) {}
+}
 
 void setMediaActionListener(void Function(String action) onAction) {}
 
