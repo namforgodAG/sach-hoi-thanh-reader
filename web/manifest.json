@@ -1,12 +1,12 @@
 {
-    "name": "church_reading_app",
-    "short_name": "church_reading_app",
+    "name": "Sách Hội Thánh",
+    "short_name": "Sách Hội Thánh",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#FAF8F3",
+    "theme_color": "#8C5319",
+    "description": "Ứng dụng đọc sách chuẩn Apple Books tích hợp Audio chuẩn LaziBook.",
+    "orientation": "any",
     "prefer_related_applications": false,
     "icons": [
         {
