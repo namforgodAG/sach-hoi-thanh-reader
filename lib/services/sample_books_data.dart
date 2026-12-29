@@ -169,6 +169,12 @@ class SampleBooksData {
               indentFirstLine: false,
             ),
             ContentBlock(
+              id: 'b_1_6b',
+              type: ContentBlockType.paragraph,
+              text:
+                  'Trong Phần I này, chúng ta cùng suy ngẫm gương tiên tri Ê-li trong I Các Vua 19:11-12 khi lắng nghe tiếng êm dịu nhỏ nhẹ của Chúa, đồng thời sống chiếu sáng tình yêu Đấng Christ theo lời dạy trong Ma-thi-ơ 5:16-18.',
+            ),
+            ContentBlock(
               id: 'b_1_7',
               type: ContentBlockType.poetry,
               text:

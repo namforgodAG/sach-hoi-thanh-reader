@@ -335,6 +335,13 @@
           continue;
         }
         const lower = tok.toLowerCase();
+        if (lower === 'christ') {
+          const co = this.lookupCommonVi(textEncoder.encode('cờ')) || this.lookupMerged(textEncoder.encode('cờ'));
+          const rit = this.lookupCommonVi(textEncoder.encode('rít')) || this.lookupMerged(textEncoder.encode('rít'));
+          if (co) out.push(co);
+          if (rit) out.push(rit);
+          continue;
+        }
         const utf8 = textEncoder.encode(lower);
         let phone = this.lookupCommonVi(utf8);
         if (!phone) {

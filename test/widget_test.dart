@@ -37,8 +37,8 @@ void main() {
     test('normalizes footnotes and scripture abbreviations for TTS', () {
       final normalized =
           TextUtils.normalizeForTts('Hãy xem Tv. 46:10[1] và Gi. 14:27².');
-      expect(normalized, contains('Thi-thiên'));
-      expect(normalized, contains('Giăng'));
+      expect(normalized, contains('Thi thiên đoạn bốn mươi sáu câu mười'));
+      expect(normalized, contains('Giăng đoạn mười bốn câu hai mươi bảy'));
       expect(normalized, isNot(contains('[1]')));
       expect(normalized, isNot(contains('²')));
     });

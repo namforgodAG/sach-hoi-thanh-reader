@@ -1,3 +1,5 @@
+import 'package:church_reading_app/core/utils/bible_tts_normalizer.dart';
+
 /// Tiện ích tách câu tiếng Việt, phát hiện lời thoại trong ngoặc kép (giống LaziBook)
 /// và xử lý ký hiệu chú thích.
 class SpokenSentence {
@@ -32,10 +34,6 @@ class TextUtils {
 
   static final RegExp _dialoguePattern = RegExp(
     r'^\s*(?:["“«—–-].+|.+["”»])\s*$',
-  );
-
-  static final RegExp _footnoteInlinePattern = RegExp(
-    r'(?:\[(\d+)\]|([¹²³⁴⁵⁶⁷⁸⁹⁰]+))',
   );
 
   static const Map<String, String> _superscriptToDigit = {
@@ -102,16 +100,13 @@ class TextUtils {
     return false;
   }
 
-  /// Làm sạch câu trước khi đọc TTS: bỏ số chú thích `[1]`, số mũ `¹²³` và mở rộng viết tắt Kinh Thánh.
+  /// Chuẩn hóa câu trước khi đọc TTS:
+  /// - Đầy đủ 66 sách Kinh Thánh (`Ma-thi-ơ 5:16-18` -> `Ma thi ơ đoạn năm câu mười sáu đến mười tám`)
+  /// - Sách 1/2/3 hoặc I/II/III -> `nhất / nhì / ba` (`1 Các Vua` -> `Các Vua nhất`)
+  /// - Chữ `Christ` đọc giữ âm `i` (`Cờ rít`)
+  /// - Số La Mã đọc như số tự nhiên tiếng Việt
   static String normalizeForTts(String raw) {
-    var cleaned = raw.replaceAll(_footnoteInlinePattern, '');
-    cleaned = cleaned.replaceAll(RegExp(r'\s+'), ' ').trim();
-    cleaned = cleaned.replaceAll('Tv.', 'Thi-thiên ');
-    cleaned = cleaned.replaceAll('Gi.', 'Giăng ');
-    cleaned = cleaned.replaceAll('Mat.', 'Ma-thi-ơ ');
-    cleaned = cleaned.replaceAll('Rô.', 'Rô-ma ');
-    cleaned = cleaned.replaceAll('Châm.', 'Châm-ngôn ');
-    return cleaned;
+    return BibleTtsNormalizer.normalize(raw);
   }
 
   /// Chuyển ký hiệu số mũ Unicode (`¹²`) về số thường (`12`).
