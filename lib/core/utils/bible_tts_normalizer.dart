@@ -291,10 +291,11 @@ class BibleTtsNormalizer {
           '${numberToVietnameseWords(int.parse(m.group(1)!))} đến ${numberToVietnameseWords(int.parse(m.group(2)!))}',
     );
 
-    // 5. Chữ "Christ" luôn đọc âm "i" ("Cờ rít"), tuyệt đối không đọc thành "ai"
+    // 5. Chữ "Christ" đọc một âm tiết kiểu tiếng Anh nhưng giữ âm "i" (kɹˈiːst / Krist),
+    //    tuyệt đối không đọc thành "ai" và không tách thành "Cờ rít"
     text = text.replaceAllMapped(
       RegExp(r"(?<![\p{L}])Christ(?:'s)?(?![\p{L}])", caseSensitive: false, unicode: true),
-      (_) => 'Cờ rít',
+      (_) => 'Krist',
     );
 
     // 6. Số La Mã đọc như số tự nhiên tiếng Việt (vd: "Phần II" -> "Phần hai", "Thế kỷ XIX" -> "Thế kỷ mười chín")

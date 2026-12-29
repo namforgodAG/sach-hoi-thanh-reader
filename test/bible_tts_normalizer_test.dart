@@ -38,11 +38,11 @@ void main() {
       );
     });
 
-    test('Chữ Christ luôn đọc giữ âm i (Cờ rít), không đọc là ai', () {
-      expect(BibleTtsNormalizer.normalize('Đấng Christ'), 'Đấng Cờ rít');
+    test('Chữ Christ đọc kiểu tiếng Anh 1 âm tiết giữ âm i (Krist / kɹˈiːst)', () {
+      expect(BibleTtsNormalizer.normalize('Đấng Christ'), 'Đấng Krist');
       expect(
         BibleTtsNormalizer.normalize('Chúa Giê-xu Christ là Cứu Chúa'),
-        'Chúa Giê xu Cờ rít là Cứu Chúa',
+        'Chúa Giê xu Krist là Cứu Chúa',
       );
     });
 

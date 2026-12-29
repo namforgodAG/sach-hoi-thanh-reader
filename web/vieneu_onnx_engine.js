@@ -335,11 +335,9 @@
           continue;
         }
         const lower = tok.toLowerCase();
-        if (lower === 'christ') {
-          const co = this.lookupCommonVi(textEncoder.encode('cờ')) || this.lookupMerged(textEncoder.encode('cờ'));
-          const rit = this.lookupCommonVi(textEncoder.encode('rít')) || this.lookupMerged(textEncoder.encode('rít'));
-          if (co) out.push(co);
-          if (rit) out.push(rit);
+        if (lower === 'christ' || lower === 'krist') {
+          // Đọc 1 âm tiết chuẩn tiếng Anh giữ nguyên âm "i" (/kɹˈiːst/, như "priest" đổi p -> k)
+          out.push('kɹˈiːst');
           continue;
         }
         const utf8 = textEncoder.encode(lower);
