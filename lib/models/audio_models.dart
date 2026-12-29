@@ -1,9 +1,9 @@
 import 'package:church_reading_app/core/constants/app_constants.dart';
 
 enum VoiceEngineType {
+  onnxOffline,
   vieNeuServer,
   deviceOffline,
-  onnxOffline,
 }
 
 enum VoiceRegion {
@@ -37,6 +37,7 @@ class VoiceProfile {
     this.pitch = 1.0,
     this.locale = 'vi-VN',
     this.serverVoiceKey,
+    this.onnxVoiceKey,
   });
 
   final String id;
@@ -49,21 +50,74 @@ class VoiceProfile {
   final double pitch;
   final String locale;
   final String? serverVoiceKey;
+  final String? onnxVoiceKey;
 
-  String get badge => isTurbo ? 'Turbo 48kHz' : 'Offline';
+  String get badge {
+    switch (engine) {
+      case VoiceEngineType.onnxOffline:
+        return 'VieNeu ONNX';
+      case VoiceEngineType.vieNeuServer:
+        return 'Server 48kHz';
+      case VoiceEngineType.deviceOffline:
+        return 'Dự phòng máy';
+    }
+  }
 
   static const List<VoiceProfile> catalog = [
-    // 4 giọng miền Nam chuẩn VieNeu-TTS theo AGENTS.md
+    // 1. Giọng VieNeu-TTS v3 Nano (.onnx) — chạy 100% trên ứng dụng, KHÔNG lệ thuộc thiết bị
+    VoiceProfile(
+      id: 'vieneu_onnx_ai_han',
+      name: 'Ái Hân (Nữ Miền Nam)',
+      gender: 'Nữ',
+      region: VoiceRegion.southVn,
+      engine: VoiceEngineType.onnxOffline,
+      description: 'Giọng nữ miền Nam VieNeu-TTS .onnx tự nhiên, độc lập thiết bị',
+      isTurbo: true,
+      onnxVoiceKey: 'ai_han',
+    ),
+    VoiceProfile(
+      id: 'vieneu_onnx_adam',
+      name: 'Adam (Nam Miền Nam)',
+      gender: 'Nam',
+      region: VoiceRegion.southVn,
+      engine: VoiceEngineType.onnxOffline,
+      description: 'Giọng nam miền Nam VieNeu-TTS .onnx trầm ấm, độc lập thiết bị',
+      isTurbo: true,
+      onnxVoiceKey: 'adam',
+    ),
+    VoiceProfile(
+      id: 'vieneu_onnx_my_duyen',
+      name: 'Mỹ Duyên (Đọc truyện)',
+      gender: 'Nữ',
+      region: VoiceRegion.southVn,
+      engine: VoiceEngineType.onnxOffline,
+      description: 'Giọng nữ kể chuyện VieNeu-TTS .onnx truyền cảm, dịu nhẹ',
+      isTurbo: true,
+      onnxVoiceKey: 'my_duyen',
+    ),
+    VoiceProfile(
+      id: 'vieneu_onnx_duc_tri',
+      name: 'Đức Trí (Đọc truyện)',
+      gender: 'Nam',
+      region: VoiceRegion.southVn,
+      engine: VoiceEngineType.onnxOffline,
+      description: 'Giọng nam đọc sách VieNeu-TTS .onnx rõ chữ, ấm áp',
+      isTurbo: true,
+      onnxVoiceKey: 'duc_tri',
+    ),
+
+    // 2. Giọng VieNeu-TTS Server 48kHz (tùy chọn khi kết nối máy tính LAN)
     VoiceProfile(
       id: 'vieneu_minh_triet',
       name: 'Minh Triết',
       gender: 'Nam',
       region: VoiceRegion.southVn,
       engine: VoiceEngineType.vieNeuServer,
-      description: 'Giọng nam miền Nam trầm ấm, truyền cảm như sách nói phòng thu',
+      description: 'Giọng nam miền Nam 48kHz qua server VieNeu-TTS cục bộ',
       isTurbo: true,
       pitch: 0.94,
       serverVoiceKey: 'minh_triet',
+      onnxVoiceKey: 'adam',
     ),
     VoiceProfile(
       id: 'vieneu_thai_son',
@@ -71,21 +125,11 @@ class VoiceProfile {
       gender: 'Nam',
       region: VoiceRegion.southVn,
       engine: VoiceEngineType.vieNeuServer,
-      description: 'Giọng nam Sài Gòn mạch lạc, dõng dạc, phù hợp sách giải nghĩa',
+      description: 'Giọng nam Sài Gòn mạch lạc qua server VieNeu-TTS cục bộ',
       isTurbo: true,
       pitch: 0.98,
       serverVoiceKey: 'thai_son',
-    ),
-    VoiceProfile(
-      id: 'vieneu_my_duyen',
-      name: 'Mỹ Duyên',
-      gender: 'Nữ',
-      region: VoiceRegion.southVn,
-      engine: VoiceEngineType.vieNeuServer,
-      description: 'Giọng nữ miền Nam nhẹ nhàng, sâu lắng cho giờ tĩnh nguyện',
-      isTurbo: true,
-      pitch: 1.05,
-      serverVoiceKey: 'my_duyen',
+      onnxVoiceKey: 'duc_tri',
     ),
     VoiceProfile(
       id: 'vieneu_thuc_doan',
@@ -93,55 +137,37 @@ class VoiceProfile {
       gender: 'Nữ',
       region: VoiceRegion.southVn,
       engine: VoiceEngineType.vieNeuServer,
-      description: 'Giọng nữ Sài Gòn trong trẻo, tự nhiên, đọc lời thoại rất cuốn',
+      description: 'Giọng nữ Sài Gòn trong trẻo qua server VieNeu-TTS cục bộ',
       isTurbo: true,
       pitch: 1.08,
       serverVoiceKey: 'thuc_doan',
+      onnxVoiceKey: 'ai_han',
     ),
-    // Các giọng chạy offline ngay trên thiết bị (kiểu LaziBook không cần mạng)
+
+    // 3. Giọng dự phòng của hệ điều hành (chỉ dùng khi chưa tải gói ONNX)
     VoiceProfile(
       id: 'device_south_female',
-      name: 'Lan Anh (Trên máy)',
+      name: 'Giọng máy (Nữ)',
       gender: 'Nữ',
       region: VoiceRegion.southVn,
       engine: VoiceEngineType.deviceOffline,
-      description: 'Giọng nữ tiếng Việt chạy trực tiếp trên thiết bị, 100% ngoại tuyến',
+      description: 'Giọng dự phòng có sẵn trên hệ điều hành',
       pitch: 1.04,
     ),
     VoiceProfile(
       id: 'device_south_male',
-      name: 'Hoàng Nam (Trên máy)',
+      name: 'Giọng máy (Nam)',
       gender: 'Nam',
       region: VoiceRegion.southVn,
       engine: VoiceEngineType.deviceOffline,
-      description: 'Giọng nam trầm tiếng Việt ngoại tuyến, phản hồi tức thì',
+      description: 'Giọng nam dự phòng có sẵn trên hệ điều hành',
       pitch: 0.88,
-    ),
-    VoiceProfile(
-      id: 'device_north_female',
-      name: 'Hà My (Trên máy)',
-      gender: 'Nữ',
-      region: VoiceRegion.northVn,
-      engine: VoiceEngineType.deviceOffline,
-      description: 'Giọng nữ miền Bắc chuẩn phát âm, chạy ngay không cần mạng',
-      pitch: 1.06,
-    ),
-    VoiceProfile(
-      id: 'device_central_male',
-      name: 'Quốc Bảo (Trên máy)',
-      gender: 'Nam',
-      region: VoiceRegion.centralVn,
-      engine: VoiceEngineType.deviceOffline,
-      description: 'Giọng nam nhẹ, nhịp đọc thong thả thích hợp nghe trước khi ngủ',
-      pitch: 0.92,
     ),
   ];
 
   static VoiceProfile byId(String id) => catalog.firstWhere(
         (v) => v.id == id,
-        orElse: () => catalog.firstWhere(
-          (v) => v.engine == VoiceEngineType.deviceOffline,
-        ),
+        orElse: () => catalog.first,
       );
 }
 
@@ -193,9 +219,9 @@ extension AmbientSoundTypeX on AmbientSoundType {
 
 class AudioSettings {
   const AudioSettings({
-    this.primaryVoiceId = 'device_south_female',
+    this.primaryVoiceId = 'vieneu_onnx_ai_han',
     this.enableDialogueVoice = true,
-    this.dialogueVoiceId = 'device_south_male',
+    this.dialogueVoiceId = 'vieneu_onnx_adam',
     this.defaultSpeed = AppConstants.defaultAudioSpeed,
     this.perBookSpeeds = const {},
     this.sentencePauseMs = 260,
@@ -272,9 +298,11 @@ class AudioSettings {
   factory AudioSettings.fromJson(Map<String, dynamic> json) {
     final rawSpeeds = json['perBookSpeeds'] as Map<String, dynamic>? ?? const {};
     return AudioSettings(
-      primaryVoiceId: json['primaryVoiceId'] as String? ?? 'device_south_female',
+      primaryVoiceId:
+          json['primaryVoiceId'] as String? ?? 'vieneu_onnx_ai_han',
       enableDialogueVoice: json['enableDialogueVoice'] as bool? ?? true,
-      dialogueVoiceId: json['dialogueVoiceId'] as String? ?? 'device_south_male',
+      dialogueVoiceId:
+          json['dialogueVoiceId'] as String? ?? 'vieneu_onnx_adam',
       defaultSpeed: (json['defaultSpeed'] as num?)?.toDouble() ??
           AppConstants.defaultAudioSpeed,
       perBookSpeeds: rawSpeeds.map(

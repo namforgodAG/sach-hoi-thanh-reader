@@ -89,9 +89,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
         (saved?.chapterIndex ?? 0).clamp(0, book.chapters.length - 1);
     _anchorBlockIndex = saved?.blockIndex ?? 0;
     _logicalPageIndex = 0;
-    if (widget.audio.activeBook?.id == book.id && widget.audio.hasActiveSession) {
-      _showAudioBar = true;
-    }
+    _showAudioBar = false;
   }
 
   void _onAudioTick() {
@@ -100,8 +98,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
     final book = widget.library.currentBook;
     if (audio.activeBook?.id != book.id || !audio.isPlaying) return;
 
-    if (!_showAudioBar) {
-      setState(() => _showAudioBar = true);
+    // Khi đang nghe sách, luôn giữ thanh taskbar âm thanh ẩn để trang đọc thoáng sạch
+    if (_showAudioBar) {
+      setState(() => _showAudioBar = false);
     }
 
     if (!audio.settings.autoTurnPage) return;
@@ -378,7 +377,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   FilledButton.icon(
                     onPressed: () {
                       Navigator.pop(ctx);
-                      setState(() => _showAudioBar = true);
+                      setState(() => _showAudioBar = false);
                       widget.audio.playFromPosition(
                         book: book,
                         chapterIndex: _chapterIndex,
@@ -553,6 +552,40 @@ class _ReaderScreenState extends State<ReaderScreen> {
                       : _buildMinimalRunningHeader(book, chapter),
                 ),
 
+                // Slim live progress banner when VieNeu ONNX (.onnx) is downloading/loading
+                if (widget.audio.onnxProgress.status == 'downloading' ||
+                    widget.audio.onnxProgress.status == 'loading')
+                  Container(
+                    width: double.infinity,
+                    color: palette.accentSoft,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 5,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.audio.onnxProgress.message,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: palette.accent,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        LinearProgressIndicator(
+                          value: widget.audio.onnxProgress.progress > 0
+                              ? widget.audio.onnxProgress.progress
+                              : null,
+                          minHeight: 3,
+                          backgroundColor: palette.divider,
+                          color: palette.accent,
+                        ),
+                      ],
+                    ),
+                  ),
+
                 // Main Reading Surface (Paged Curl/Slide or Vertical Scroll)
                 Expanded(
                   child: LayoutBuilder(
@@ -642,8 +675,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   ),
                 ),
 
-                // Floating LaziBook Audio Bar (docked cleanly when listening)
-                if (_showAudioBar || widget.audio.isPlaying)
+                // Thanh Audio chỉ hiện khi người dùng chủ động mở (tự ẩn ngay khi bấm Nghe sách!)
+                if (_showAudioBar && !widget.audio.isPlaying)
                   LaziBookPlayerBar(
                     audio: widget.audio,
                     book: book,
@@ -652,7 +685,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     onExpandSheet: _openAudioSheet,
                   ),
 
-                // Apple Books Bottom Control Bar (TOC, Aa, Audio, Search, Chapter Nav)
+                // Thanh taskbar đọc sách thu gọn (tự ẩn khi chạm giữa trang)
                 AnimatedSize(
                   duration: const Duration(milliseconds: 220),
                   child: _chromeVisible
@@ -670,7 +703,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   Widget _buildTopBar(Book book, BookChapter chapter, bool isBookmarked) {
     final palette = widget.palette;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
         color: palette.background,
         border: Border(bottom: BorderSide(color: palette.divider, width: 0.6)),
@@ -681,7 +714,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
             tooltip: 'Về Thư viện',
             onPressed: widget.onBackToLibrary,
             icon: Icon(Icons.chevron_left_rounded,
-                size: 28, color: palette.textPrimary),
+                size: 26, color: palette.textPrimary),
           ),
           Expanded(
             child: Column(
@@ -692,7 +725,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 14,
+                    fontSize: 13.5,
                     fontWeight: FontWeight.w700,
                     color: palette.textPrimary,
                   ),
@@ -709,10 +742,38 @@ class _ReaderScreenState extends State<ReaderScreen> {
               ],
             ),
           ),
+          // Khi đang nghe sách & thanh audio đã ẩn -> nút nhỏ gọn trên thanh trên để tạm dừng nhanh
+          if (widget.audio.isPlaying)
+            InkWell(
+              onTap: () => widget.audio.pause(),
+              borderRadius: BorderRadius.circular(16),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: palette.accentSoft,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.pause_rounded, size: 16, color: palette.accent),
+                    const SizedBox(width: 2),
+                    Text(
+                      'Tạm dừng',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: palette.accent,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           IconButton(
             tooltip: 'Tìm trong sách & Tham chiếu chéo',
             onPressed: () => _openSearchSheet(),
-            icon: Icon(Icons.search_rounded, color: palette.textPrimary),
+            icon: Icon(Icons.search_rounded, size: 21, color: palette.textPrimary),
           ),
           IconButton(
             tooltip: isBookmarked ? 'Bỏ đánh dấu trang' : 'Đánh dấu trang',
@@ -734,6 +795,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
               isBookmarked
                   ? Icons.bookmark_rounded
                   : Icons.bookmark_border_rounded,
+              size: 21,
               color: isBookmarked ? palette.accent : palette.textPrimary,
             ),
           ),
@@ -818,7 +880,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                           ),
                           onBlockActionTap: _showBlockActionMenu,
                           onListenFromBlock: (bIndex, sIndex) {
-                            setState(() => _showAudioBar = true);
+                            setState(() => _showAudioBar = false);
                             widget.audio.playFromPosition(
                               book: book,
                               chapterIndex: _chapterIndex,
@@ -927,7 +989,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 ),
                 onBlockActionTap: _showBlockActionMenu,
                 onListenFromBlock: (bIndex, sIndex) {
-                  setState(() => _showAudioBar = true);
+                  setState(() => _showAudioBar = false);
                   widget.audio.playFromPosition(
                     book: book,
                     chapterIndex: _chapterIndex,
@@ -946,10 +1008,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
   Widget _buildBottomActionPill(Book book, BookChapter chapter) {
     final palette = widget.palette;
     return Container(
-      padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+      padding: const EdgeInsets.fromLTRB(10, 4, 10, 5),
       decoration: BoxDecoration(
         color: palette.surface,
-        border: Border(top: BorderSide(color: palette.divider, width: 0.7)),
+        border: Border(top: BorderSide(color: palette.divider, width: 0.6)),
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceAround,
@@ -966,13 +1028,17 @@ class _ReaderScreenState extends State<ReaderScreen> {
           ),
           _pillButton(
             icon: widget.audio.isPlaying
-                ? Icons.graphic_eq_rounded
+                ? Icons.pause_circle_outline_rounded
                 : Icons.headphones_rounded,
-            label: widget.audio.isPlaying ? 'Đang nghe' : 'Nghe sách',
-            highlighted: widget.audio.isPlaying || _showAudioBar,
+            label: widget.audio.isPlaying ? 'Tạm dừng' : 'Nghe sách',
+            highlighted: widget.audio.isPlaying,
             onTap: () {
-              setState(() => _showAudioBar = !_showAudioBar);
-              if (_showAudioBar && !widget.audio.isPlaying) {
+              if (widget.audio.isPlaying) {
+                widget.audio.pause();
+                setState(() => _showAudioBar = true);
+              } else {
+                // Khi bấm Nghe sách -> phát ngay và ẩn thanh taskbar âm thanh
+                setState(() => _showAudioBar = false);
                 widget.audio.playFromPosition(
                   book: book,
                   chapterIndex: _chapterIndex,
@@ -1013,19 +1079,19 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(10),
       child: Container(
-        constraints: const BoxConstraints(minWidth: 58, minHeight: 48),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        constraints: const BoxConstraints(minWidth: 52, minHeight: 42),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 22, color: color),
-            const SizedBox(height: 2),
+            Icon(icon, size: 19, color: color),
+            const SizedBox(height: 1),
             Text(
               label,
               style: TextStyle(
-                fontSize: 11,
+                fontSize: 10,
                 fontWeight: highlighted ? FontWeight.w700 : FontWeight.w500,
                 color: color,
               ),

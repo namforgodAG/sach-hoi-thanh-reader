@@ -7,6 +7,7 @@ import 'package:church_reading_app/models/book.dart';
 import 'package:church_reading_app/services/ambient_sound_service.dart';
 import 'package:church_reading_app/services/background_audio_bridge.dart';
 import 'package:church_reading_app/services/local_storage_service.dart';
+import 'package:church_reading_app/services/vieneu_onnx_bridge.dart';
 import 'package:church_reading_app/services/vieneu_tts_client.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -17,14 +18,11 @@ enum SleepTimerMode {
   endOfChapter,
 }
 
-/// Bộ điều khiển Audio chuẩn LaziBook:
-/// - Tô sáng câu & từ đang đọc theo thời gian thực
-/// - Tự động lật trang / cuộn theo giọng đọc
-/// - Chạm câu bất kỳ để "Nghe từ đây"
-/// - Tự đổi giọng riêng cho lời thoại trong ngoặc kép
-/// - Trộn âm thanh nền (mưa, suối, lửa trại, đêm tĩnh, nhạc nhẹ) & chuông chuyển chương
-/// - Tốc độ 0.5x – 2.0x lưu riêng từng cuốn + Hẹn giờ tắt ngủ (5/15/30/45/60p / Hết chương)
-/// - Kết nối server VieNeu-TTS 4 giọng miền Nam, tự động chuyển sang giọng offline trên máy khi ngoại tuyến
+/// Bộ điều khiển Audio chuẩn LaziBook tích hợp 100% VieNeu-TTS v3 Nano (.onnx) độc lập thiết bị:
+/// - Giọng miền Nam (Nữ: Ái Hân, Nam: Adam) & Mỹ Duyên, Đức Trí chạy trực tiếp qua ONNX Runtime
+/// - Tô sáng câu & từ đang đọc theo thời gian thực + Tự động lật trang theo giọng
+/// - Nhấn đúp câu bất kỳ để "Nghe từ đây" + Đổi giọng riêng cho lời thoại trong ngoặc kép
+/// - Trộn âm thanh nền thư giãn (Mưa, Suối, Lửa trại, Đêm tĩnh, Nhạc thiền) + Hẹn giờ ngủ
 class LaziBookAudioController extends ChangeNotifier {
   LaziBookAudioController({
     required LocalStorageService storage,
@@ -63,18 +61,21 @@ class LaziBookAudioController extends ChangeNotifier {
   bool _isSynthesizing = false;
   String? _statusBanner;
 
-  // Highlighting state (sentence & word level)
+  VieNeuOnnxProgress _onnxProgress = const VieNeuOnnxProgress(
+    status: 'not_installed',
+    progress: 0.0,
+    message: 'Gói VieNeu-TTS ONNX (157 MB) sẵn sàng cài vào ứng dụng',
+  );
+
   int _activeWordStart = -1;
   int _activeWordEnd = -1;
 
-  // Sleep timer state
   SleepTimerMode _sleepTimerMode = SleepTimerMode.off;
   int _sleepRemainingSeconds = 0;
   Timer? _sleepTicker;
   Timer? _wordTicker;
   Timer? _listeningStatsTicker;
 
-  // Generation counter to safely cancel in-flight async speech calls
   int _playbackToken = 0;
 
   AudioSettings get settings => _settings;
@@ -87,6 +88,7 @@ class LaziBookAudioController extends ChangeNotifier {
   bool get hasActiveSession => _book != null && _chapterQueue.isNotEmpty;
   bool get isSynthesizing => _isSynthesizing;
   String? get statusBanner => _statusBanner;
+  VieNeuOnnxProgress get onnxProgress => _onnxProgress;
   int get activeWordStart => _activeWordStart;
   int get activeWordEnd => _activeWordEnd;
   SleepTimerMode get sleepTimerMode => _sleepTimerMode;
@@ -133,9 +135,29 @@ class LaziBookAudioController extends ChangeNotifier {
   Future<void> init() async {
     _settings = await _storage.loadAudioSettings();
     if (_enablePlatformPlugins) {
+      VieNeuOnnxBridge.setProgressListener((p) {
+        _onnxProgress = p;
+        notifyListeners();
+      });
+      _onnxProgress = VieNeuOnnxBridge.getStatus();
       await _initTtsPlugin();
     }
     notifyListeners();
+  }
+
+  /// Tải & nạp trọn gói 4 mô hình `.onnx` VieNeu-TTS v3 Nano (Nam & Nữ miền Nam) vào ứng dụng.
+  Future<bool> installOnnxModels() async {
+    if (!_enablePlatformPlugins) return true;
+    VieNeuOnnxBridge.unlockAudio();
+    _statusBanner = 'Đang cài gói VieNeu-TTS .onnx (tải 1 lần dùng mãi)...';
+    notifyListeners();
+    final ok = await VieNeuOnnxBridge.installAndLoadOnnx();
+    _onnxProgress = VieNeuOnnxBridge.getStatus();
+    if (ok) {
+      _statusBanner = 'Đã sẵn sàng giọng miền Nam VieNeu ONNX 100% trên máy!';
+    }
+    notifyListeners();
+    return ok;
   }
 
   Future<void> _initTtsPlugin() async {
@@ -157,7 +179,6 @@ class LaziBookAudioController extends ChangeNotifier {
       });
       tts.setErrorHandler((msg) {
         if (_isPlaying) {
-          _statusBanner = 'Giọng hệ thống đang tạm bận, chuyển sang nhịp đọc giả lập.';
           _simulateSentencePlayback(_playbackToken);
         }
       });
@@ -166,7 +187,6 @@ class LaziBookAudioController extends ChangeNotifier {
     }
   }
 
-  /// Xây dựng danh sách câu cần đọc cho một chương.
   List<SpokenSentence> buildChapterQueue(Book book, int chapterIndex) {
     if (chapterIndex < 0 || chapterIndex >= book.chapters.length) return [];
     final chapter = book.chapters[chapterIndex];
@@ -189,13 +209,15 @@ class LaziBookAudioController extends ChangeNotifier {
     return queue;
   }
 
-  /// Bắt đầu nghe từ một vị trí bất kỳ (hỗ trợ "Nghe từ đây" chuẩn LaziBook).
   Future<void> playFromPosition({
     required Book book,
     required int chapterIndex,
     int blockIndex = 0,
     int sentenceIndexInBlock = 0,
   }) async {
+    if (_enablePlatformPlugins) {
+      VieNeuOnnxBridge.unlockAudio();
+    }
     _book = book;
     _chapterIndex = chapterIndex.clamp(0, book.chapters.length - 1);
     _chapterQueue = buildChapterQueue(book, _chapterIndex);
@@ -225,6 +247,9 @@ class LaziBookAudioController extends ChangeNotifier {
   }
 
   Future<void> togglePlayPause({Book? fallbackBook, int fallbackChapter = 0}) async {
+    if (_enablePlatformPlugins) {
+      VieNeuOnnxBridge.unlockAudio();
+    }
     if (_isPlaying) {
       await pause();
       return;
@@ -370,7 +395,32 @@ class LaziBookAudioController extends ChangeNotifier {
       return;
     }
 
-    // 1. Try VieNeu-TTS server if user selected one of the 4 Southern VieNeu voices
+    // 1. ƯU TIÊN CAO NHẤT: VieNeu-TTS v3 Nano `.onnx` 100% trên thiết bị (độc lập thiết bị!)
+    if (voice.engine == VoiceEngineType.onnxOffline && _enablePlatformPlugins) {
+      _isSynthesizing = true;
+      notifyListeners();
+      final b64Wav = await VieNeuOnnxBridge.synthesizeBase64Wav(
+        text: spokenText,
+        voiceKey: voice.onnxVoiceKey ?? 'ai_han',
+        speed: speed,
+      );
+      if (token != _playbackToken || !_isPlaying) return;
+      _isSynthesizing = false;
+      _onnxProgress = VieNeuOnnxBridge.getStatus();
+
+      if (b64Wav.isNotEmpty) {
+        _statusBanner = null;
+        notifyListeners();
+        _startFallbackWordTicker(sentence.text, speed, token, autoComplete: false);
+        final played = await VieNeuOnnxBridge.playBase64Wav(b64Wav);
+        if (token == _playbackToken && _isPlaying && played) {
+          _onCurrentSentenceCompleted(token);
+        }
+        return;
+      }
+    }
+
+    // 2. VieNeu-TTS Server 48kHz (nếu người dùng chọn chế độ Server cục bộ)
     if (voice.engine == VoiceEngineType.vieNeuServer && _enablePlatformPlugins) {
       _isSynthesizing = true;
       notifyListeners();
@@ -388,32 +438,45 @@ class LaziBookAudioController extends ChangeNotifier {
         notifyListeners();
         await _playWavBytesWithWordSync(wavBytes, sentence.text, speed, token);
         return;
-      } else {
-        _statusBanner =
-            'Server VieNeu-TTS chưa bật — tự động đọc bằng giọng trên thiết bị.';
+      } else if (voice.onnxVoiceKey != null) {
+        // Nếu server chưa bật -> tự động dùng VieNeu ONNX trực tiếp trên thiết bị!
+        _isSynthesizing = true;
         notifyListeners();
+        final b64Wav = await VieNeuOnnxBridge.synthesizeBase64Wav(
+          text: spokenText,
+          voiceKey: voice.onnxVoiceKey!,
+          speed: speed,
+        );
+        if (token != _playbackToken || !_isPlaying) return;
+        _isSynthesizing = false;
+        if (b64Wav.isNotEmpty) {
+          _statusBanner = null;
+          notifyListeners();
+          _startFallbackWordTicker(sentence.text, speed, token, autoComplete: false);
+          final played = await VieNeuOnnxBridge.playBase64Wav(b64Wav);
+          if (token == _playbackToken && _isPlaying && played) {
+            _onCurrentSentenceCompleted(token);
+          }
+          return;
+        }
       }
     }
 
-    // 2. Offline Device TTS via flutter_tts
+    // 3. Giọng dự phòng hệ điều hành (flutter_tts)
     if (_flutterTts != null && _enablePlatformPlugins) {
       try {
         await _flutterTts!.setLanguage(voice.locale);
         await _flutterTts!.setPitch(voice.pitch);
-        // FlutterTts speech rate scale: ~0.5 is normal on iOS/Android
         await _flutterTts!.setSpeechRate((speed * 0.5).clamp(0.25, 1.0));
         final result = await _flutterTts!.speak(spokenText);
         if (result == 1) {
-          // Also run a gentle fallback word progression if platform doesn't emit progress callbacks
           _startFallbackWordTicker(sentence.text, speed, token, autoComplete: false);
           return;
         }
-      } catch (_) {
-        // Fall through to synchronized reading simulation
-      }
+      } catch (_) {}
     }
 
-    // 3. Synchronized playback timer fallback (for headless/web/test environments)
+    // 4. Fallback timer cho môi trường kiểm thử không có loa
     _simulateSentencePlayback(token);
   }
 
@@ -522,6 +585,9 @@ class LaziBookAudioController extends ChangeNotifier {
   }
 
   Future<void> _stopRawEngines() async {
+    if (_enablePlatformPlugins) {
+      VieNeuOnnxBridge.stopPlayback();
+    }
     try {
       await _flutterTts?.stop();
     } catch (_) {}
@@ -583,8 +649,29 @@ class LaziBookAudioController extends ChangeNotifier {
 
   Future<void> previewVoice(VoiceProfile voice) async {
     const sampleLine =
-        'Xin chào, đây là giọng đọc mẫu của ứng dụng Sách Hội Thánh. Chúc bạn một giờ đọc sách thật bình an.';
-    if (voice.engine == VoiceEngineType.vieNeuServer && _enablePlatformPlugins) {
+        'Xin chào, đây là giọng đọc miền Nam của ứng dụng Sách Hội Thánh. Chúc bạn giờ đọc sách thật bình an.';
+    if (!_enablePlatformPlugins) return;
+    VieNeuOnnxBridge.unlockAudio();
+
+    if (voice.engine == VoiceEngineType.onnxOffline ||
+        voice.onnxVoiceKey != null) {
+      _isSynthesizing = true;
+      notifyListeners();
+      final b64 = await VieNeuOnnxBridge.synthesizeBase64Wav(
+        text: sampleLine,
+        voiceKey: voice.onnxVoiceKey ?? 'ai_han',
+        speed: 1.0,
+      );
+      _isSynthesizing = false;
+      _onnxProgress = VieNeuOnnxBridge.getStatus();
+      notifyListeners();
+      if (b64.isNotEmpty) {
+        await VieNeuOnnxBridge.playBase64Wav(b64);
+        return;
+      }
+    }
+
+    if (voice.engine == VoiceEngineType.vieNeuServer) {
       final wav = await _vieNeuClient.synthesize(
         baseUrl: _settings.vieNeuServerUrl,
         text: sampleLine,
@@ -597,7 +684,8 @@ class LaziBookAudioController extends ChangeNotifier {
         return;
       }
     }
-    if (_flutterTts != null && _enablePlatformPlugins) {
+
+    if (_flutterTts != null) {
       await _flutterTts!.setLanguage(voice.locale);
       await _flutterTts!.setPitch(voice.pitch);
       await _flutterTts!.setSpeechRate(0.5);
@@ -608,8 +696,6 @@ class LaziBookAudioController extends ChangeNotifier {
   Future<VieNeuHealthResult> checkVieNeuServer() {
     return _vieNeuClient.checkHealth(_settings.vieNeuServerUrl);
   }
-
-  // --- Sleep Timer ---
 
   void setSleepTimerMinutes(int minutes) {
     _sleepTicker?.cancel();

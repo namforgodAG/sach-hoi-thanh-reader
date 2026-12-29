@@ -6,9 +6,10 @@ import 'package:church_reading_app/models/book.dart';
 import 'package:church_reading_app/models/community_models.dart';
 import 'package:church_reading_app/models/reader_settings.dart';
 import 'package:church_reading_app/models/resource_models.dart';
+import 'package:church_reading_app/services/vieneu_onnx_bridge.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Lưu trữ ngoại tuyến hoàn toàn trên thiết bị (SharedPreferences + JSON backup).
+/// Lưu trữ ngoại tuyến hoàn toàn trên thiết bị (SharedPreferences + IndexedDB/File cho sách dung lượng lớn).
 class LocalStorageService {
   static const _kUserBooks = 'v1_user_books';
   static const _kProgress = 'v1_reading_progress';
@@ -30,6 +31,16 @@ class LocalStorageService {
       _prefs ??= await SharedPreferences.getInstance();
 
   Future<List<Book>> loadUserBooks() async {
+    try {
+      final largeRaw = await VieNeuOnnxBridge.readLargeString(_kUserBooks);
+      if (largeRaw.isNotEmpty) {
+        final decoded = jsonDecode(largeRaw) as List<dynamic>;
+        return decoded
+            .map((e) => Book.fromJson(e as Map<String, dynamic>))
+            .toList();
+      }
+    } catch (_) {}
+
     final prefs = await _ensurePrefs();
     final raw = prefs.getString(_kUserBooks);
     if (raw == null || raw.isEmpty) return [];
@@ -38,11 +49,17 @@ class LocalStorageService {
   }
 
   Future<void> saveUserBooks(List<Book> books) async {
-    final prefs = await _ensurePrefs();
-    await prefs.setString(
-      _kUserBooks,
-      jsonEncode(books.map((e) => e.toJson()).toList()),
-    );
+    final encoded = jsonEncode(books.map((e) => e.toJson()).toList());
+    final savedLarge =
+        await VieNeuOnnxBridge.writeLargeString(_kUserBooks, encoded);
+    if (!savedLarge) {
+      try {
+        final prefs = await _ensurePrefs();
+        await prefs.setString(_kUserBooks, encoded);
+      } catch (_) {
+        // Bỏ qua lỗi vượt hạn mức localStorage — sách vẫn hiển thị ngay trong phiên hiện tại
+      }
+    }
   }
 
   Future<Map<String, ReadingProgress>> loadProgressMap() async {

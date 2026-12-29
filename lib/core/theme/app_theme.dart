@@ -311,12 +311,14 @@ class AppTheme {
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
+        height: 54,
         backgroundColor: palette.surface,
         indicatorColor: palette.accentSoft,
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return TextStyle(
-            fontSize: 12,
+            fontSize: 10.5,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
             color: selected ? palette.accent : palette.textSecondary,
           );
@@ -324,7 +326,7 @@ class AppTheme {
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return IconThemeData(
-            size: 24,
+            size: 20,
             color: selected ? palette.accent : palette.textSecondary,
           );
         }),

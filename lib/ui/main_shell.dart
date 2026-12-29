@@ -6,6 +6,7 @@ import 'package:church_reading_app/services/library_repository.dart';
 import 'package:church_reading_app/services/local_storage_service.dart';
 import 'package:church_reading_app/services/resources_repository.dart';
 import 'package:church_reading_app/services/sync_service.dart';
+import 'package:church_reading_app/services/vieneu_onnx_bridge.dart';
 import 'package:church_reading_app/ui/audio/global_mini_player.dart';
 import 'package:church_reading_app/ui/community/community_screen.dart';
 import 'package:church_reading_app/ui/library/library_screen.dart';
@@ -14,9 +15,9 @@ import 'package:church_reading_app/ui/resources/resources_screen.dart';
 import 'package:church_reading_app/ui/settings/settings_profile_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Khung điều hướng 4 tab chính chuẩn MVP_SPEC.md:
-/// 0: Thư viện • 1: Đọc sách • 2: Cộng đồng • 3: Tư liệu / Video
-/// + Thanh GlobalMiniPlayer nổi xuyên suốt khi đang nghe sách.
+/// Khung điều hướng chính với thanh taskbar nhỏ gọn:
+/// - 3 tab gọn: Thư viện • Cộng đồng • Tư liệu / Video
+/// - Đọc sách mở ra thành cửa sổ toàn màn hình riêng khi bấm vào cuốn sách trong Thư viện (giống Apple Books).
 class MainShell extends StatefulWidget {
   const MainShell({
     super.key,
@@ -44,19 +45,55 @@ class MainShell extends StatefulWidget {
 class _MainShellState extends State<MainShell> {
   int _selectedIndex = 0;
 
-  void _openBookInReader(Book book) {
+  void _openBookWindow(Book book, {bool autoPlayAudio = false}) {
     widget.library.selectBook(book.id);
-    setState(() => _selectedIndex = 1);
-  }
-
-  void _listenBookInReader(Book book) {
-    widget.library.selectBook(book.id);
-    final saved = widget.library.progressMap[book.id];
-    setState(() => _selectedIndex = 1);
-    widget.audio.playFromPosition(
-      book: book,
-      chapterIndex: saved?.chapterIndex ?? 0,
-      blockIndex: saved?.blockIndex ?? 0,
+    if (autoPlayAudio) {
+      VieNeuOnnxBridge.unlockAudio();
+      final saved = widget.library.progressMap[book.id];
+      widget.audio.playFromPosition(
+        book: book,
+        chapterIndex: saved?.chapterIndex ?? 0,
+        blockIndex: saved?.blockIndex ?? 0,
+      );
+    }
+    Navigator.of(context).push(
+      PageRouteBuilder<void>(
+        transitionDuration: const Duration(milliseconds: 260),
+        reverseTransitionDuration: const Duration(milliseconds: 220),
+        pageBuilder: (ctx, _, _) => AnimatedBuilder(
+          animation: Listenable.merge([
+            widget.library,
+            widget.community,
+            widget.resources,
+          ]),
+          builder: (innerCtx, _) => ReaderScreen(
+            library: widget.library,
+            audio: widget.audio,
+            community: widget.community,
+            resources: widget.resources,
+            palette: ReadingPalette.fromPreset(
+              widget.library.readerSettings.themePreset,
+            ),
+            onBackToLibrary: () => Navigator.of(innerCtx).maybePop(),
+          ),
+        ),
+        transitionsBuilder: (_, animation, _, child) {
+          final curved = CurvedAnimation(
+            parent: animation,
+            curve: Curves.easeOutCubic,
+          );
+          return FadeTransition(
+            opacity: curved,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 0.04),
+                end: Offset.zero,
+              ).animate(curved),
+              child: child,
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -99,17 +136,10 @@ class _MainShellState extends State<MainShell> {
                 library: widget.library,
                 audio: widget.audio,
                 palette: palette,
-                onOpenBook: _openBookInReader,
-                onListenBook: _listenBookInReader,
+                onOpenBook: (book) => _openBookWindow(book),
+                onListenBook: (book) =>
+                    _openBookWindow(book, autoPlayAudio: true),
                 onOpenSettings: _openSettings,
-              ),
-              ReaderScreen(
-                library: widget.library,
-                audio: widget.audio,
-                community: widget.community,
-                resources: widget.resources,
-                palette: palette,
-                onBackToLibrary: () => setState(() => _selectedIndex = 0),
               ),
               CommunityScreen(
                 community: widget.community,
@@ -118,47 +148,44 @@ class _MainShellState extends State<MainShell> {
               ResourcesScreen(
                 resources: widget.resources,
                 palette: palette,
-                onReturnToReader: () => setState(() => _selectedIndex = 1),
+                onReturnToReader: () =>
+                    _openBookWindow(widget.library.currentBook),
               ),
             ],
           ),
 
-          // Persistent LaziBook Global Mini-Player when away from Reader tab
-          if (_selectedIndex != 1)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: GlobalMiniPlayer(
-                audio: widget.audio,
-                palette: palette,
-                onTapOpenReader: () => setState(() => _selectedIndex = 1),
-              ),
+          // Mini-Player thu gọn nổi khi đang nghe sách ở ngoài màn hình đọc
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: GlobalMiniPlayer(
+              audio: widget.audio,
+              palette: palette,
+              onTapOpenReader: () =>
+                  _openBookWindow(widget.audio.activeBook ?? widget.library.currentBook),
             ),
+          ),
         ],
       ),
       bottomNavigationBar: NavigationBar(
+        height: 54,
         selectedIndex: _selectedIndex,
         onDestinationSelected: (idx) => setState(() => _selectedIndex = idx),
         destinations: const [
           NavigationDestination(
-            icon: Icon(Icons.auto_stories_outlined),
-            selectedIcon: Icon(Icons.auto_stories_rounded),
+            icon: Icon(Icons.auto_stories_outlined, size: 20),
+            selectedIcon: Icon(Icons.auto_stories_rounded, size: 20),
             label: 'Thư viện',
           ),
           NavigationDestination(
-            icon: Icon(Icons.menu_book_outlined),
-            selectedIcon: Icon(Icons.menu_book_rounded),
-            label: 'Đọc sách',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.groups_outlined),
-            selectedIcon: Icon(Icons.groups_rounded),
+            icon: Icon(Icons.groups_outlined, size: 20),
+            selectedIcon: Icon(Icons.groups_rounded, size: 20),
             label: 'Cộng đồng',
           ),
           NavigationDestination(
-            icon: Icon(Icons.ondemand_video_outlined),
-            selectedIcon: Icon(Icons.ondemand_video_rounded),
+            icon: Icon(Icons.ondemand_video_outlined, size: 20),
+            selectedIcon: Icon(Icons.ondemand_video_rounded, size: 20),
             label: 'Tư liệu / Video',
           ),
         ],

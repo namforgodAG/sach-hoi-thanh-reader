@@ -278,7 +278,95 @@ class _SettingsProfileScreenState extends State<SettingsProfileScreen> {
           ),
           const SizedBox(height: 14),
 
-          // 4. VieNeu-TTS Server (4 giọng miền Nam Sài Gòn)
+          // 4. VieNeu-TTS ONNX (.onnx) 100% trên ứng dụng — KHÔNG lệ thuộc thiết bị
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        widget.audio.onnxProgress.isReady
+                            ? Icons.verified_rounded
+                            : Icons.memory_rounded,
+                        color: palette.accent,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'VieNeu-TTS ONNX (.onnx) — Miền Nam Nam & Nữ',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: palette.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Chạy trực tiếp 4 mô hình .onnx (Ái Hân Nữ Miền Nam, Adam Nam Miền Nam, Mỹ Duyên, Đức Trí) ngay trong ứng dụng, không phụ thuộc giọng của iPad hay điện thoại Android.',
+                    style: TextStyle(fontSize: 13, color: palette.textSecondary),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    widget.audio.onnxProgress.message,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: palette.accent,
+                    ),
+                  ),
+                  if (widget.audio.onnxProgress.status == 'downloading' ||
+                      widget.audio.onnxProgress.status == 'loading') ...[
+                    const SizedBox(height: 8),
+                    LinearProgressIndicator(
+                      value: widget.audio.onnxProgress.progress > 0
+                          ? widget.audio.onnxProgress.progress
+                          : null,
+                      minHeight: 5,
+                      color: palette.accent,
+                    ),
+                  ] else ...[
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: widget.audio.installOnnxModels,
+                          icon: const Icon(Icons.download_for_offline_rounded),
+                          label: Text(
+                            widget.audio.onnxProgress.isReady
+                                ? 'Đã cài sẵn .onnx'
+                                : 'Cài gói VieNeu .onnx (157 MB)',
+                          ),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () => widget.audio
+                              .previewVoice(VoiceProfile.byId('vieneu_onnx_ai_han')),
+                          icon: const Icon(Icons.volume_up_rounded),
+                          label: const Text('Thử Nữ Miền Nam'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () => widget.audio
+                              .previewVoice(VoiceProfile.byId('vieneu_onnx_adam')),
+                          icon: const Icon(Icons.record_voice_over_rounded),
+                          label: const Text('Thử Nam Miền Nam'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // 5. VieNeu-TTS Server (tùy chọn nâng cao 48kHz qua LAN)
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -286,7 +374,7 @@ class _SettingsProfileScreenState extends State<SettingsProfileScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Giọng đọc VieNeu-TTS Miền Nam (Sài Gòn)',
+                    'VieNeu-TTS Server 48kHz (Tùy chọn qua LAN)',
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w700,
@@ -295,7 +383,7 @@ class _SettingsProfileScreenState extends State<SettingsProfileScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '4 giọng: Minh Triết, Thái Sơn, Mỹ Duyên, Thục Đoan. Nhập địa chỉ server (localhost hoặc IP LAN máy tính).',
+                    'Tùy chọn kết nối máy tính chạy server 48kHz (Minh Triết, Thái Sơn, Thục Đoan).',
                     style: TextStyle(fontSize: 13, color: palette.textSecondary),
                   ),
                   const SizedBox(height: 10),

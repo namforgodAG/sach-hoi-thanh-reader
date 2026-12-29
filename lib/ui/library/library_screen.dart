@@ -3,8 +3,8 @@ import 'package:church_reading_app/models/book.dart';
 import 'package:church_reading_app/services/book_parser_service.dart';
 import 'package:church_reading_app/services/lazibook_audio_controller.dart';
 import 'package:church_reading_app/services/library_repository.dart';
+import 'package:church_reading_app/services/vieneu_onnx_bridge.dart';
 import 'package:church_reading_app/ui/library/book_cover_widget.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 class LibraryScreen extends StatefulWidget {
@@ -41,25 +41,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _handleImportBook() async {
-    setState(() => _isImporting = true);
+    // Gọi trình chọn tệp ngay trong thao tác chạm (quan trọng với Safari trên iPad/iOS)
     try {
-      final files = await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: const ['epub', 'pdf', 'docx', 'md', 'txt'],
-      );
-      if (files.isEmpty) return;
+      final picked = await VieNeuOnnxBridge.pickBookFile();
+      if (picked == null) return;
+      if (!mounted) return;
+      setState(() => _isImporting = true);
 
-      final picked = files.first;
-      final bytes = await picked.readAsBytes();
-      if (bytes.isEmpty) {
-        if (mounted) {
-          _showSnack('Không thể đọc dữ liệu tệp đã chọn. Vui lòng thử lại.');
-        }
+      if (picked.bytes.isEmpty) {
+        _showSnack('Tệp đã chọn bị trống. Vui lòng chọn tệp khác.');
         return;
       }
 
       final imported = await widget.library.importBookBytes(
-        bytes: bytes,
+        bytes: picked.bytes,
         fileName: picked.name,
         savedLocalPath: picked.path,
       );
@@ -68,9 +63,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       widget.onOpenBook(imported);
     } on BookImportException catch (e) {
       if (mounted) _showSnack(e.message);
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
-        _showSnack('Có lỗi khi nhập sách. Vui lòng kiểm tra lại định dạng tệp.');
+        _showSnack('Không thể nhập tệp: $e');
       }
     } finally {
       if (mounted) setState(() => _isImporting = false);
