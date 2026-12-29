@@ -116,6 +116,10 @@ Future<bool> playBase64Wav(String base64Wav) async => false;
 
 void stopPlayback() {}
 
+void setMediaActionListener(void Function(String action) onAction) {}
+
+void updateMediaSession(String jsonMetadata) {}
+
 Future<PickedBookFile?> pickBookFile() async {
   // Dùng FileType.any để iOS Files / Android không làm mờ tệp .epub
   final files = await FilePicker.pickFiles(type: FileType.any);

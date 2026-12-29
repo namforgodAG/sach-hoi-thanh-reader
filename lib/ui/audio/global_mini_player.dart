@@ -23,7 +23,8 @@ class GlobalMiniPlayer extends StatelessWidget {
       animation: audio,
       builder: (context, _) {
         final book = audio.activeBook;
-        if (!audio.hasActiveSession || book == null) {
+        // Ẩn hoàn toàn thanh taskbar nghe nói khi không đang nghe đọc ở trang Thư viện
+        if (!audio.isPlaying || !audio.hasActiveSession || book == null) {
           return const SizedBox.shrink();
         }
         final chapterTitle = book.chapters[audio.activeChapterIndex].title;

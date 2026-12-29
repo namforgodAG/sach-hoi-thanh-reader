@@ -10,8 +10,10 @@ import 'package:church_reading_app/services/book_parser_service.dart';
 import 'package:church_reading_app/services/lazibook_audio_controller.dart';
 import 'package:church_reading_app/services/local_storage_service.dart';
 import 'package:church_reading_app/services/sample_books_data.dart';
+import 'package:church_reading_app/ui/audio/global_mini_player.dart';
 import 'package:church_reading_app/ui/audio/lazibook_player_bar.dart';
 import 'package:church_reading_app/ui/reader/page_curl_renderer.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -154,21 +156,66 @@ void main() {
       expect(controller.isPlaying, isFalse);
       controller.dispose();
     });
+
+    test('responds to Lock Screen & Dynamic Island remote actions', () async {
+      final storage = LocalStorageService();
+      final controller = LaziBookAudioController(
+        storage: storage,
+        enablePlatformPlugins: false,
+      );
+      await controller.init();
+
+      final book = SampleBooksData.buildSampleBooks().first;
+      await controller.playFromPosition(book: book, chapterIndex: 0);
+      expect(controller.isPlaying, isTrue);
+      expect(controller.backgroundBridge.metadata, isNotNull);
+      expect(controller.backgroundBridge.metadata!.isPlaying, isTrue);
+      expect(
+        controller.backgroundBridge.metadata!.artworkPath,
+        contains('cover_an_dien_tinh_lang.png'),
+      );
+
+      final initialQueueIndex = controller.queueIndex;
+      controller.backgroundBridge.dispatchRemoteAction('next');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(controller.queueIndex, initialQueueIndex + 1);
+
+      controller.backgroundBridge.dispatchRemoteAction('previous');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(controller.queueIndex, initialQueueIndex);
+
+      controller.backgroundBridge.dispatchRemoteAction('pause');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(controller.isPlaying, isFalse);
+      expect(controller.backgroundBridge.metadata!.isPlaying, isFalse);
+
+      controller.backgroundBridge.dispatchRemoteAction('play');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(controller.isPlaying, isTrue);
+
+      controller.backgroundBridge.dispatchRemoteAction('stop');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(controller.isPlaying, isFalse);
+      expect(controller.backgroundBridge.metadata, isNull);
+      controller.dispose();
+    });
   });
 
   testWidgets(
-      'Compact taskbar, Reader opens as window from Library, audio bar hides on Listen, VieNeu ONNX sheet opens',
+      'Compact taskbar, Reader opens as window from Library, audio bar hides on Listen and hides on Library when not playing',
       (WidgetTester tester) async {
     await tester.pumpWidget(
       const ChurchReadingApp(enableAudioPlatformPlugins: false),
     );
     await tester.pumpAndSettle();
 
-    // 1. Compact 3-tab shell (Reader opens as window, not permanent bottom tab)
+    // 1. Compact 3-tab shell & Library audio mini-player is hidden when not listening
     expect(find.text('Thư viện'), findsWidgets);
     expect(find.text('Cộng đồng'), findsOneWidget);
     expect(find.text('Tư liệu / Video'), findsOneWidget);
     expect(find.text('Nhập sách'), findsOneWidget);
+    expect(find.byType(GlobalMiniPlayer), findsOneWidget);
+    expect(find.byTooltip('Đóng trình phát'), findsNothing);
 
     // 2. Tap "Đọc tiếp" -> opens Reader as dedicated full-screen window
     await tester.tap(find.text('Đọc tiếp'));
@@ -196,13 +243,28 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
 
-    // Pause audio so periodic word ticker stops cleanly before ending test
-    await tester.tap(find.text('Tạm dừng').first);
-    await tester.pumpAndSettle();
-
-    // 5. Close Reader window back to Library
+    // 5. Return to Library while actively playing -> mini-player appears
     await tester.tap(find.byTooltip('Về Thư viện'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
     expect(find.text('Đang đọc'), findsOneWidget);
+    expect(find.byTooltip('Đóng trình phát'), findsOneWidget);
+
+    // 6. Tap Pause on Library mini-player -> mini-player immediately hides!
+    await tester.tap(
+      find.descendant(
+        of: find.byType(GlobalMiniPlayer),
+        matching: find.byTooltip('Tạm dừng'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Đóng trình phát'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(GlobalMiniPlayer),
+        matching: find.byType(SizedBox),
+      ),
+      findsOneWidget,
+    );
   });
 }

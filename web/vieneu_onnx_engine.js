@@ -603,6 +603,110 @@
     return btoa(bin);
   }
 
+  let bgAudioEl = null;
+  let currentBlobUrl = null;
+  let currentPlayResolver = null;
+
+  function ensureAudioElement() {
+    if (!bgAudioEl) {
+      bgAudioEl = document.createElement('audio');
+      bgAudioEl.setAttribute('playsinline', '');
+      bgAudioEl.setAttribute('webkit-playsinline', '');
+      bgAudioEl.preload = 'auto';
+      bgAudioEl.style.display = 'none';
+      document.body.appendChild(bgAudioEl);
+    }
+    return bgAudioEl;
+  }
+
+  // Silent 50ms WAV to unlock persistent HTML5 <audio> during first user gesture on iPad/iOS Safari
+  const SILENT_WAV_DATA_URI =
+    'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+  function unlockHtmlAudio() {
+    try {
+      const el = ensureAudioElement();
+      if (!el.src || el.paused) {
+        el.src = SILENT_WAV_DATA_URI;
+        const p = el.play();
+        if (p && p.catch) p.catch(() => {});
+      }
+    } catch (_) {}
+  }
+
+  function dispatchMediaAction(action) {
+    if (typeof window.__vieNeuOnMediaAction === 'function') {
+      try {
+        window.__vieNeuOnMediaAction(action);
+      } catch (_) {}
+    }
+  }
+
+  function setupMediaSessionHandlers() {
+    if (!('mediaSession' in navigator)) return;
+    const bind = (name, fn) => {
+      try {
+        navigator.mediaSession.setActionHandler(name, fn);
+      } catch (_) {}
+    };
+    bind('play', () => dispatchMediaAction('play'));
+    bind('pause', () => dispatchMediaAction('pause'));
+    bind('previoustrack', () => dispatchMediaAction('previous'));
+    bind('nexttrack', () => dispatchMediaAction('next'));
+    bind('seekbackward', () => dispatchMediaAction('previous'));
+    bind('seekforward', () => dispatchMediaAction('next'));
+    bind('stop', () => dispatchMediaAction('stop'));
+  }
+
+  function updateMediaSession(jsonStr) {
+    if (!('mediaSession' in navigator)) return;
+    try {
+      if (!jsonStr) {
+        navigator.mediaSession.metadata = null;
+        navigator.mediaSession.playbackState = 'none';
+        return;
+      }
+      const meta = JSON.parse(jsonStr);
+      const artworkUrl = new URL(
+        meta.artworkPath || 'icons/Icon-512.png',
+        document.baseURI
+      ).href;
+      const artworkType =
+        artworkUrl.endsWith('.jpg') || artworkUrl.endsWith('.jpeg')
+          ? 'image/jpeg'
+          : 'image/png';
+      if (typeof MediaMetadata !== 'undefined') {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: meta.bookTitle || 'Sách Hội Thánh',
+          artist: `${meta.chapterTitle || ''} • ${meta.voiceName || 'VieNeu ONNX'}`,
+          album: 'Sách Hội Thánh',
+          artwork: [
+            { src: artworkUrl, sizes: '512x512', type: artworkType },
+            {
+              src: new URL('icons/Icon-192.png', document.baseURI).href,
+              sizes: '192x192',
+              type: 'image/png',
+            },
+          ],
+        });
+      }
+      navigator.mediaSession.playbackState = meta.isPlaying ? 'playing' : 'paused';
+      setupMediaSessionHandlers();
+      if (
+        typeof navigator.mediaSession.setPositionState === 'function' &&
+        meta.totalSentences > 0
+      ) {
+        const dur = Math.max(1, meta.totalSentences * 6);
+        const pos = Math.min(dur, Math.max(0, (meta.sentenceIndex || 0) * 6));
+        navigator.mediaSession.setPositionState({
+          duration: dur,
+          playbackRate: meta.speed || 1.0,
+          position: pos,
+        });
+      }
+    } catch (_) {}
+  }
+
   function stopPlayback() {
     if (state.activeSource) {
       try {
@@ -610,9 +714,27 @@
       } catch (_) {}
       state.activeSource = null;
     }
+    if (bgAudioEl) {
+      try {
+        bgAudioEl.onended = null;
+        bgAudioEl.onerror = null;
+        bgAudioEl.pause();
+      } catch (_) {}
+    }
+    if (currentBlobUrl) {
+      try {
+        URL.revokeObjectURL(currentBlobUrl);
+      } catch (_) {}
+      currentBlobUrl = null;
+    }
+    if (currentPlayResolver) {
+      const r = currentPlayResolver;
+      currentPlayResolver = null;
+      r(false);
+    }
   }
 
-  // Direct Web Audio playback from base64 WAV (100% reliable on iPad Safari once unlocked!)
+  // Persistent HTML5 <audio> playback -> supports iOS Lock Screen, Dynamic Island & Android background playback!
   async function playBase64Wav(base64Wav) {
     stopPlayback();
     unlockAudio();
@@ -620,23 +742,56 @@
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
 
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!state.audioCtx) state.audioCtx = new AC();
-    if (state.audioCtx.state === 'suspended') {
-      await state.audioCtx.resume();
+    try {
+      const el = ensureAudioElement();
+      const blob = new Blob([bytes], { type: 'audio/wav' });
+      const blobUrl = URL.createObjectURL(blob);
+      currentBlobUrl = blobUrl;
+      el.src = blobUrl;
+      el.currentTime = 0;
+
+      return await new Promise((resolve) => {
+        currentPlayResolver = resolve;
+        el.onended = () => {
+          currentPlayResolver = null;
+          if (currentBlobUrl === blobUrl) {
+            URL.revokeObjectURL(blobUrl);
+            currentBlobUrl = null;
+          }
+          resolve(true);
+        };
+        el.onerror = () => {
+          currentPlayResolver = null;
+          resolve(false);
+        };
+        const playPromise = el.play();
+        if (playPromise && playPromise.catch) {
+          playPromise.catch(() => {
+            currentPlayResolver = null;
+            resolve(false);
+          });
+        }
+      });
+    } catch (_) {
+      // Fallback to Web Audio API if HTMLAudioElement is unavailable
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!state.audioCtx) state.audioCtx = new AC();
+      if (state.audioCtx.state === 'suspended') {
+        await state.audioCtx.resume();
+      }
+      const audioBuffer = await state.audioCtx.decodeAudioData(bytes.buffer.slice(0));
+      return new Promise((resolve) => {
+        const src = state.audioCtx.createBufferSource();
+        src.buffer = audioBuffer;
+        src.connect(state.audioCtx.destination);
+        state.activeSource = src;
+        src.onended = () => {
+          if (state.activeSource === src) state.activeSource = null;
+          resolve(true);
+        };
+        src.start(0);
+      });
     }
-    const audioBuffer = await state.audioCtx.decodeAudioData(bytes.buffer.slice(0));
-    return new Promise((resolve) => {
-      const src = state.audioCtx.createBufferSource();
-      src.buffer = audioBuffer;
-      src.connect(state.audioCtx.destination);
-      state.activeSource = src;
-      src.onended = () => {
-        if (state.activeSource === src) state.activeSource = null;
-        resolve(true);
-      };
-      src.start(0);
-    });
   }
 
   // Reliable iPad Safari / Android Chrome HTML5 file picker (never grays out .epub!)
@@ -748,11 +903,15 @@
         ready: state.sessionsReady,
       }),
     isCached,
-    unlockAudio,
+    unlockAudio: () => {
+      unlockAudio();
+      unlockHtmlAudio();
+    },
     initEngine,
     synthesizeBase64Wav,
     playBase64Wav,
     stopPlayback,
+    updateMediaSession,
     pickBookFileWeb,
     idbGet,
     idbSet,

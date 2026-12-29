@@ -57,6 +57,12 @@ class VieNeuOnnxBridge {
 
   static void stopPlayback() => impl.stopPlayback();
 
+  static void setMediaActionListener(void Function(String action) onAction) =>
+      impl.setMediaActionListener(onAction);
+
+  static void updateMediaSession(String jsonMetadata) =>
+      impl.updateMediaSession(jsonMetadata);
+
   static Future<PickedBookFile?> pickBookFile() => impl.pickBookFile();
 
   static Future<String> readLargeString(String key) =>

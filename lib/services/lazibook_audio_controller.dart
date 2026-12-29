@@ -134,6 +134,12 @@ class LaziBookAudioController extends ChangeNotifier {
 
   Future<void> init() async {
     _settings = await _storage.loadAudioSettings();
+    _backgroundBridge.init(
+      onRemoteAction: (action) {
+        unawaited(handleRemoteAction(action));
+      },
+      enablePlatformChannel: _enablePlatformPlugins,
+    );
     if (_enablePlatformPlugins) {
       VieNeuOnnxBridge.setProgressListener((p) {
         _onnxProgress = p;
@@ -143,6 +149,34 @@ class LaziBookAudioController extends ChangeNotifier {
       await _initTtsPlugin();
     }
     notifyListeners();
+  }
+
+  /// Xử lý nút bấm từ Màn hình khóa, Dynamic Island, Trung tâm điều khiển & tai nghe Bluetooth.
+  Future<void> handleRemoteAction(String action) async {
+    switch (action) {
+      case 'play':
+        if (!_isPlaying && hasActiveSession) {
+          await togglePlayPause();
+        }
+        break;
+      case 'pause':
+        if (_isPlaying) {
+          await pause();
+        }
+        break;
+      case 'toggle':
+        await togglePlayPause();
+        break;
+      case 'next':
+        await nextSentence();
+        break;
+      case 'previous':
+        await previousSentence();
+        break;
+      case 'stop':
+        await stop();
+        break;
+    }
   }
 
   /// Tải & nạp trọn gói 4 mô hình `.onnx` VieNeu-TTS v3 Nano (Nam & Nữ miền Nam) vào ứng dụng.
@@ -757,6 +791,10 @@ class LaziBookAudioController extends ChangeNotifier {
       _backgroundBridge.updateNowPlaying(null);
       return;
     }
+    final coverAsset = _book!.coverAssetPath;
+    final artworkPath = (coverAsset != null && coverAsset.isNotEmpty)
+        ? 'assets/$coverAsset'
+        : 'icons/Icon-512.png';
     _backgroundBridge.updateNowPlaying(
       NowPlayingMetadata(
         bookTitle: _book!.title,
@@ -766,6 +804,7 @@ class LaziBookAudioController extends ChangeNotifier {
         speed: currentSpeed,
         sentenceIndex: _queueIndex,
         totalSentences: _chapterQueue.length,
+        artworkPath: artworkPath,
       ),
     );
   }

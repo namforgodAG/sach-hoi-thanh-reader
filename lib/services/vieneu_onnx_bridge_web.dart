@@ -9,6 +9,9 @@ external _JsVieNeuOnnx? get _jsBridge;
 @JS('__vieNeuOnProgress')
 external set _jsProgressCallback(JSFunction? fn);
 
+@JS('__vieNeuOnMediaAction')
+external set _jsMediaActionCallback(JSFunction? fn);
+
 extension type _JsVieNeuOnnx._(JSObject _) implements JSObject {
   external String getStatus();
   external void unlockAudio();
@@ -20,6 +23,7 @@ extension type _JsVieNeuOnnx._(JSObject _) implements JSObject {
   );
   external JSPromise<JSBoolean> playBase64Wav(String base64Wav);
   external void stopPlayback();
+  external void updateMediaSession(String jsonStr);
   external JSPromise<JSString> pickBookFileWeb();
   external JSPromise<JSString> idbGet(String key);
   external JSPromise<JSBoolean> idbSet(String key, String val);
@@ -92,6 +96,16 @@ Future<bool> playBase64Wav(String base64Wav) async {
 
 void stopPlayback() {
   _jsBridge?.stopPlayback();
+}
+
+void setMediaActionListener(void Function(String action) onAction) {
+  _jsMediaActionCallback = ((JSString action) {
+    onAction(action.toDart);
+  }).toJS;
+}
+
+void updateMediaSession(String jsonMetadata) {
+  _jsBridge?.updateMediaSession(jsonMetadata);
 }
 
 Future<PickedBookFile?> pickBookFile() async {
