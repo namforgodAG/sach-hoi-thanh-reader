@@ -1,11 +1,11 @@
 {
-    "name": "Sách Hội Thánh",
-    "short_name": "Sách Hội Thánh",
+    "name": "Thiên Thư",
+    "short_name": "Thiên Thư",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#232E4A",
-    "theme_color": "#232E4A",
-    "description": "Ứng dụng đọc sách chuẩn Apple Books tích hợp Audio chuẩn LaziBook.",
+    "background_color": "#FAF8F3",
+    "theme_color": "#162433",
+    "description": "Thiên Thư — Ứng dụng đọc và nghe sách Hội Thánh chuẩn Apple Books & LaziBook.",
     "orientation": "any",
     "prefer_related_applications": false,
     "icons": [

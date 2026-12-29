@@ -128,14 +128,41 @@
       window.ort.env.wasm.numThreads = 1; // Safe without COOP/COEP headers on GitHub Pages
       return window.ort;
     }
+
+    let scriptUrl = ORT_CDN;
+    let blobUrl = null;
+    try {
+      if ('caches' in window) {
+        const cache = await caches.open(CACHE_NAME);
+        let resp = await cache.match(ORT_CDN);
+        if (!resp) {
+          const fetched = await fetch(ORT_CDN, { mode: 'cors' });
+          if (fetched.ok) {
+            await cache.put(ORT_CDN, fetched.clone());
+            resp = fetched;
+          }
+        }
+        if (resp) {
+          const jsText = await resp.text();
+          blobUrl = URL.createObjectURL(
+            new Blob([jsText], { type: 'application/javascript' })
+          );
+          scriptUrl = blobUrl;
+        }
+      }
+    } catch (_) {}
+
     await new Promise((resolve, reject) => {
       const script = document.createElement('script');
-      script.src = ORT_CDN;
+      script.src = scriptUrl;
       script.async = true;
       script.onload = resolve;
       script.onerror = () => reject(new Error('Không tải được ONNX Runtime Web.'));
       document.head.appendChild(script);
     });
+    if (blobUrl) {
+      try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+    }
     window.ort.env.wasm.wasmPaths = ORT_WASM_DIR;
     window.ort.env.wasm.numThreads = 1;
     state.ortLoaded = true;
@@ -387,12 +414,52 @@
     return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
   }
 
-  function encodeWav24k(samples) {
-    // Trim leading/trailing silence lightly & apply 5ms fade
-    const fade = Math.min(120, Math.floor(samples.length / 4));
-    for (let i = 0; i < fade; i++) {
-      const w = i / fade;
+  function trimSilenceSamples(rawSamples) {
+    if (rawSamples.length <= 1600) return rawSamples;
+    const threshold = 0.0075;
+    const win = 48; // 2ms window để không cắt nhầm phụ âm nhẹ
+    let start = 0;
+    while (start + win < rawSamples.length) {
+      let peak = 0;
+      for (let k = 0; k < win; k++) {
+        const a = Math.abs(rawSamples[start + k]);
+        if (a > peak) peak = a;
+      }
+      if (peak >= threshold) break;
+      start += win;
+    }
+
+    let end = rawSamples.length;
+    while (end - win > start) {
+      let peak = 0;
+      for (let k = 1; k <= win; k++) {
+        const a = Math.abs(rawSamples[end - k]);
+        if (a > peak) peak = a;
+      }
+      if (peak >= threshold) break;
+      end -= win;
+    }
+
+    // Giữ lại khoảng thở ngắn tự nhiên (~22ms đầu, ~42ms cuối)
+    const keepLead = 528;
+    const keepTrail = 1008;
+    const trimmedStart = Math.max(0, start - keepLead);
+    const trimmedEnd = Math.min(rawSamples.length, end + keepTrail);
+    if (trimmedEnd <= trimmedStart + 240) return rawSamples;
+    return rawSamples.subarray(trimmedStart, trimmedEnd);
+  }
+
+  function encodeWav24k(rawSamples) {
+    const samples = trimSilenceSamples(rawSamples);
+    // Hann cosine fade-in 10ms & fade-out 14ms loại bỏ hoàn toàn tiếng tách khi nối câu
+    const fadeIn = Math.min(240, Math.floor(samples.length / 4));
+    for (let i = 0; i < fadeIn; i++) {
+      const w = 0.5 * (1 - Math.cos((Math.PI * i) / fadeIn));
       samples[i] *= w;
+    }
+    const fadeOut = Math.min(336, Math.floor(samples.length / 4));
+    for (let i = 0; i < fadeOut; i++) {
+      const w = 0.5 * (1 - Math.cos((Math.PI * i) / fadeOut));
       samples[samples.length - 1 - i] *= w;
     }
     const dataBytes = samples.length * 2;
@@ -619,6 +686,8 @@
         const v = vUncond[j] + cfg * (vCond[j] - vUncond[j]);
         xData[j] += dt * v;
       }
+      // Nhường event loop nhẹ giữa từng bước để trang sách/highlight luôn mượt khi tổng hợp trước ở nền
+      await new Promise((r) => setTimeout(r, 0));
     }
 
     // 4. Codec Decoder -> 24 kHz waveform
@@ -636,20 +705,39 @@
     return btoa(bin);
   }
 
-  let bgAudioEl = null;
-  let currentBlobUrl = null;
+  // Double-buffered HTML5 <audio> pool -> nạp trước câu kế tiếp vào thẻ dự bị để nối câu/đoạn 0ms trễ!
+  let audioPool = [null, null];
+  let activePoolIdx = 0;
+  let poolBlobUrls = [null, null];
+  let preloadedSlot = null; // { idx, key, blobUrl }
   let currentPlayResolver = null;
 
-  function ensureAudioElement() {
-    if (!bgAudioEl) {
-      bgAudioEl = document.createElement('audio');
-      bgAudioEl.setAttribute('playsinline', '');
-      bgAudioEl.setAttribute('webkit-playsinline', '');
-      bgAudioEl.preload = 'auto';
-      bgAudioEl.style.display = 'none';
-      document.body.appendChild(bgAudioEl);
+  function ensureAudioPool() {
+    for (let i = 0; i < 2; i++) {
+      if (!audioPool[i]) {
+        const el = document.createElement('audio');
+        el.setAttribute('playsinline', '');
+        el.setAttribute('webkit-playsinline', '');
+        el.preload = 'auto';
+        el.style.display = 'none';
+        document.body.appendChild(el);
+        audioPool[i] = el;
+      }
     }
-    return bgAudioEl;
+    return audioPool;
+  }
+
+  function wavFingerprint(base64Wav) {
+    const len = base64Wav.length;
+    if (len <= 64) return `${len}:${base64Wav}`;
+    return `${len}:${base64Wav.slice(0, 32)}:${base64Wav.slice(len - 32)}`;
+  }
+
+  function base64ToBytes(base64Wav) {
+    const bin = atob(base64Wav);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
   }
 
   // Silent 50ms WAV to unlock persistent HTML5 <audio> during first user gesture on iPad/iOS Safari
@@ -658,11 +746,13 @@
 
   function unlockHtmlAudio() {
     try {
-      const el = ensureAudioElement();
-      if (!el.src || el.paused) {
-        el.src = SILENT_WAV_DATA_URI;
-        const p = el.play();
-        if (p && p.catch) p.catch(() => {});
+      const pool = ensureAudioPool();
+      for (const el of pool) {
+        if (!el.src || el.paused) {
+          el.src = SILENT_WAV_DATA_URI;
+          const p = el.play();
+          if (p && p.catch) p.catch(() => {});
+        }
       }
     } catch (_) {}
   }
@@ -710,9 +800,9 @@
           : 'image/png';
       if (typeof MediaMetadata !== 'undefined') {
         navigator.mediaSession.metadata = new MediaMetadata({
-          title: meta.bookTitle || 'Sách Hội Thánh',
+          title: meta.bookTitle || 'Thiên Thư',
           artist: `${meta.chapterTitle || ''} • ${meta.voiceName || 'VieNeu ONNX'}`,
-          album: 'Sách Hội Thánh',
+          album: 'Thiên Thư',
           artwork: [
             { src: artworkUrl, sizes: '512x512', type: artworkType },
             {
@@ -740,6 +830,41 @@
     } catch (_) {}
   }
 
+  function revokeSlotUrl(idx) {
+    if (poolBlobUrls[idx]) {
+      try {
+        URL.revokeObjectURL(poolBlobUrls[idx]);
+      } catch (_) {}
+      poolBlobUrls[idx] = null;
+    }
+  }
+
+  function preloadBase64Wav(base64Wav) {
+    if (!base64Wav) return;
+    try {
+      const key = wavFingerprint(base64Wav);
+      if (preloadedSlot && preloadedSlot.key === key) return;
+      const pool = ensureAudioPool();
+      const standbyIdx = 1 - activePoolIdx;
+      const el = pool[standbyIdx];
+      el.onended = null;
+      el.onerror = null;
+      try {
+        el.pause();
+      } catch (_) {}
+      revokeSlotUrl(standbyIdx);
+      const bytes = base64ToBytes(base64Wav);
+      const blobUrl = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+      poolBlobUrls[standbyIdx] = blobUrl;
+      el.src = blobUrl;
+      el.currentTime = 0;
+      el.load();
+      preloadedSlot = { idx: standbyIdx, key, blobUrl };
+    } catch (_) {
+      preloadedSlot = null;
+    }
+  }
+
   function stopPlayback() {
     if (state.activeSource) {
       try {
@@ -747,19 +872,18 @@
       } catch (_) {}
       state.activeSource = null;
     }
-    if (bgAudioEl) {
-      try {
-        bgAudioEl.onended = null;
-        bgAudioEl.onerror = null;
-        bgAudioEl.pause();
-      } catch (_) {}
+    for (let i = 0; i < 2; i++) {
+      const el = audioPool[i];
+      if (el) {
+        try {
+          el.onended = null;
+          el.onerror = null;
+          el.pause();
+        } catch (_) {}
+      }
+      revokeSlotUrl(i);
     }
-    if (currentBlobUrl) {
-      try {
-        URL.revokeObjectURL(currentBlobUrl);
-      } catch (_) {}
-      currentBlobUrl = null;
-    }
+    preloadedSlot = null;
     if (currentPlayResolver) {
       const r = currentPlayResolver;
       currentPlayResolver = null;
@@ -767,46 +891,79 @@
     }
   }
 
-  // Persistent HTML5 <audio> playback -> supports iOS Lock Screen, Dynamic Island & Android background playback!
+  // Persistent double-buffered HTML5 <audio> playback -> supports iOS Lock Screen, Dynamic Island & gapless sentence handoff!
   async function playBase64Wav(base64Wav) {
-    stopPlayback();
+    if (!base64Wav) return false;
     unlockAudio();
-    const bin = atob(base64Wav);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+
+    if (currentPlayResolver) {
+      const r = currentPlayResolver;
+      currentPlayResolver = null;
+      r(false);
+    }
+
+    const key = wavFingerprint(base64Wav);
+    const pool = ensureAudioPool();
+    const usePreloaded = preloadedSlot && preloadedSlot.key === key;
+    const prevIdx = activePoolIdx;
+    const nextIdx = usePreloaded ? preloadedSlot.idx : 1 - activePoolIdx;
+    const el = pool[nextIdx];
+    let blobUrl;
 
     try {
-      const el = ensureAudioElement();
-      const blob = new Blob([bytes], { type: 'audio/wav' });
-      const blobUrl = URL.createObjectURL(blob);
-      currentBlobUrl = blobUrl;
-      el.src = blobUrl;
-      el.currentTime = 0;
+      if (usePreloaded) {
+        blobUrl = preloadedSlot.blobUrl;
+        preloadedSlot = null;
+        el.currentTime = 0;
+      } else {
+        const bytes = base64ToBytes(base64Wav);
+        revokeSlotUrl(nextIdx);
+        blobUrl = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+        poolBlobUrls[nextIdx] = blobUrl;
+        el.src = blobUrl;
+        el.currentTime = 0;
+      }
+
+      activePoolIdx = nextIdx;
+      // Dừng nhẹ thẻ cũ nếu khác thẻ đang phát
+      if (prevIdx !== nextIdx && pool[prevIdx]) {
+        try {
+          pool[prevIdx].onended = null;
+          pool[prevIdx].onerror = null;
+          pool[prevIdx].pause();
+        } catch (_) {}
+      }
 
       return await new Promise((resolve) => {
         currentPlayResolver = resolve;
         el.onended = () => {
-          currentPlayResolver = null;
-          if (currentBlobUrl === blobUrl) {
-            URL.revokeObjectURL(blobUrl);
-            currentBlobUrl = null;
+          if (currentPlayResolver === resolve) {
+            currentPlayResolver = null;
+          }
+          if (poolBlobUrls[nextIdx] === blobUrl) {
+            revokeSlotUrl(nextIdx);
           }
           resolve(true);
         };
         el.onerror = () => {
-          currentPlayResolver = null;
+          if (currentPlayResolver === resolve) {
+            currentPlayResolver = null;
+          }
           resolve(false);
         };
         const playPromise = el.play();
         if (playPromise && playPromise.catch) {
           playPromise.catch(() => {
-            currentPlayResolver = null;
+            if (currentPlayResolver === resolve) {
+              currentPlayResolver = null;
+            }
             resolve(false);
           });
         }
       });
     } catch (_) {
       // Fallback to Web Audio API if HTMLAudioElement is unavailable
+      const bytes = base64ToBytes(base64Wav);
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!state.audioCtx) state.audioCtx = new AC();
       if (state.audioCtx.state === 'suspended') {
@@ -916,6 +1073,79 @@
     }
   }
 
+  async function idbDelete(key) {
+    try {
+      const db = await openIdb();
+      return await new Promise((resolve) => {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).delete(key);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      });
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function downloadTextFileWeb(fileName, content) {
+    try {
+      const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName || 'thien_thu_backup.json';
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        if (a.parentNode) a.parentNode.removeChild(a);
+        try {
+          URL.revokeObjectURL(url);
+        } catch (_) {}
+      }, 1200);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function pickTextFileWeb() {
+    return new Promise((resolve) => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = '.json,application/json,text/plain';
+      input.style.position = 'fixed';
+      input.style.top = '-1000px';
+      input.style.opacity = '0';
+      document.body.appendChild(input);
+
+      let settled = false;
+      const finish = (val) => {
+        if (settled) return;
+        settled = true;
+        if (input.parentNode) input.parentNode.removeChild(input);
+        resolve(val);
+      };
+
+      input.addEventListener('change', async () => {
+        const file = input.files && input.files[0];
+        if (!file) {
+          finish('');
+          return;
+        }
+        try {
+          const text = await file.text();
+          finish(text || '');
+        } catch (_) {
+          finish('');
+        }
+      });
+
+      input.addEventListener('cancel', () => finish(''));
+      input.click();
+    });
+  }
+
   // Initialize cached status silently on startup
   isCached().then((cached) => {
     if (cached) {
@@ -943,10 +1173,14 @@
     initEngine,
     synthesizeBase64Wav,
     playBase64Wav,
+    preloadBase64Wav,
     stopPlayback,
     updateMediaSession,
     pickBookFileWeb,
     idbGet,
     idbSet,
+    idbDelete,
+    downloadTextFileWeb,
+    pickTextFileWeb,
   };
 })();
