@@ -70,7 +70,12 @@ class BackgroundAudioService : Service() {
             ACTION_REMOTE_NEXT -> onRemoteAction?.invoke("next")
             ACTION_REMOTE_PREV -> onRemoteAction?.invoke("previous")
             ACTION_CLEAR -> {
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                }
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -158,18 +163,34 @@ class BackgroundAudioService : Service() {
         }
 
         val playPauseAction = if (isPlaying) {
+            @Suppress("DEPRECATION")
             Notification.Action.Builder(
                 android.R.drawable.ic_media_pause,
                 "Tạm dừng",
                 actionPending(ACTION_REMOTE_PAUSE, 2)
             ).build()
         } else {
+            @Suppress("DEPRECATION")
             Notification.Action.Builder(
                 android.R.drawable.ic_media_play,
                 "Phát tiếp",
                 actionPending(ACTION_REMOTE_PLAY, 2)
             ).build()
         }
+
+        @Suppress("DEPRECATION")
+        val prevAction = Notification.Action.Builder(
+            android.R.drawable.ic_media_previous,
+            "Câu trước",
+            actionPending(ACTION_REMOTE_PREV, 1)
+        ).build()
+
+        @Suppress("DEPRECATION")
+        val nextAction = Notification.Action.Builder(
+            android.R.drawable.ic_media_next,
+            "Câu tiếp",
+            actionPending(ACTION_REMOTE_NEXT, 3)
+        ).build()
 
         val notification = builder
             .setContentTitle(bookTitle)
@@ -178,21 +199,9 @@ class BackgroundAudioService : Service() {
             .setContentIntent(contentIntent)
             .setOngoing(isPlaying)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .addAction(
-                Notification.Action.Builder(
-                    android.R.drawable.ic_media_previous,
-                    "Câu trước",
-                    actionPending(ACTION_REMOTE_PREV, 1)
-                ).build()
-            )
+            .addAction(prevAction)
             .addAction(playPauseAction)
-            .addAction(
-                Notification.Action.Builder(
-                    android.R.drawable.ic_media_next,
-                    "Câu tiếp",
-                    actionPending(ACTION_REMOTE_NEXT, 3)
-                ).build()
-            )
+            .addAction(nextAction)
             .setStyle(
                 Notification.MediaStyle()
                     .setMediaSession(mediaSession?.sessionToken)
@@ -200,14 +209,18 @@ class BackgroundAudioService : Service() {
             )
             .build()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (_: Exception) {
+            // Tránh lỗi trên các bản Android OEM hạn chế ForegroundService
         }
     }
 
