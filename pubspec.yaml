@@ -1,0 +1,33 @@
+name: church_reading_app
+description: "Ứng dụng đọc sách chuẩn Apple Books tích hợp nghe sách chuẩn LaziBook dành cho Hội Thánh (Android, iOS & Web)."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  cupertino_icons: ^1.0.8
+  shared_preferences: ^2.5.6
+  flutter_tts: ^4.2.5
+  url_launcher: ^6.3.3
+  file_picker: ^13.6.3
+  path_provider: ^2.1.7
+  archive: ^4.8.3
+  xml: ^7.4.0
+  syncfusion_flutter_pdf: ^36.1.30
+  http: ^1.7.0
+  audioplayers: ^6.8.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/covers/
