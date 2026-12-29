@@ -37,8 +37,17 @@ class ContentBlock {
   final String? imageBytesBase64;
   final List<InlineSegment>? richSegments;
 
-  Uint8List? get decodedImageBytes =>
-      imageBytesBase64 == null ? null : base64Decode(imageBytesBase64!);
+  static final Expando<Uint8List> _decodedImageCache = Expando<Uint8List>();
+
+  Uint8List? get decodedImageBytes {
+    final raw = imageBytesBase64;
+    if (raw == null || raw.isEmpty) return null;
+    final cached = _decodedImageCache[this];
+    if (cached != null) return cached;
+    final decoded = base64Decode(raw);
+    _decodedImageCache[this] = decoded;
+    return decoded;
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -236,8 +245,38 @@ class Book {
   final bool isSample;
   final String? addedAtIso;
 
-  Uint8List? get decodedCoverBytes =>
-      coverBytesBase64 == null ? null : base64Decode(coverBytesBase64!);
+  static final Expando<Uint8List> _decodedCoverCache = Expando<Uint8List>();
+
+  Uint8List? get decodedCoverBytes {
+    final raw = coverBytesBase64;
+    if (raw == null || raw.isEmpty) return null;
+    final cached = _decodedCoverCache[this];
+    if (cached != null) return cached;
+    final decoded = base64Decode(raw);
+    _decodedCoverCache[this] = decoded;
+    return decoded;
+  }
+
+  Book copyWith({
+    String? localFilePath,
+    String? coverBytesBase64,
+  }) =>
+      Book(
+        id: id,
+        title: title,
+        author: author,
+        description: description,
+        category: category,
+        chapters: chapters,
+        toc: toc,
+        footnotes: footnotes,
+        coverAssetPath: coverAssetPath,
+        coverBytesBase64: coverBytesBase64 ?? this.coverBytesBase64,
+        sourceFormat: sourceFormat,
+        localFilePath: localFilePath ?? this.localFilePath,
+        isSample: isSample,
+        addedAtIso: addedAtIso,
+      );
 
   int get totalBlocks =>
       chapters.fold<int>(0, (sum, chapter) => sum + chapter.blocks.length);

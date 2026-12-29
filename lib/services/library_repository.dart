@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:church_reading_app/models/annotation.dart';
 import 'package:church_reading_app/models/audio_models.dart';
 import 'package:church_reading_app/models/book.dart';
@@ -6,7 +8,28 @@ import 'package:church_reading_app/models/resource_models.dart';
 import 'package:church_reading_app/services/book_parser_service.dart';
 import 'package:church_reading_app/services/local_storage_service.dart';
 import 'package:church_reading_app/services/sample_books_data.dart';
+import 'package:church_reading_app/services/vieneu_onnx_bridge.dart';
 import 'package:flutter/foundation.dart';
+
+Future<Book> _parseBookInBackground(_ParseBookArgs args) {
+  return const BookParserService().parseBytes(
+    bytes: args.bytes,
+    fileName: args.fileName,
+    savedLocalPath: args.savedLocalPath,
+  );
+}
+
+class _ParseBookArgs {
+  const _ParseBookArgs({
+    required this.bytes,
+    required this.fileName,
+    this.savedLocalPath,
+  });
+
+  final Uint8List bytes;
+  final String fileName;
+  final String? savedLocalPath;
+}
 
 /// Interface kho thư viện giúp dễ thay thế bằng Supabase / Firebase về sau.
 abstract class LibraryRepository extends ChangeNotifier {
@@ -62,6 +85,7 @@ class OfflineLibraryRepository extends LibraryRepository {
   Map<String, ReadingProgress> _progressMap = {};
   List<TextHighlight> _highlights = [];
   List<BookBookmark> _bookmarks = [];
+  Timer? _progressFlushTimer;
 
   @override
   List<Book> get books => List.unmodifiable(_books);
@@ -91,19 +115,29 @@ class OfflineLibraryRepository extends LibraryRepository {
   @override
   Future<void> init() async {
     final samples = SampleBooksData.buildSampleBooks();
-    final userBooks = await _storage.loadUserBooks();
+    final results = await Future.wait<dynamic>([
+      _storage.loadUserBooks(),
+      _storage.loadReaderSettings(),
+      _storage.loadProgressMap(),
+      _storage.loadHighlights(),
+      _storage.loadBookmarks(),
+      _storage.loadStats(),
+      _storage.loadLastBookId(),
+    ]);
+
+    final userBooks = results[0] as List<Book>;
     _books
       ..clear()
       ..addAll(samples)
       ..addAll(userBooks);
 
-    _readerSettings = await _storage.loadReaderSettings();
-    _progressMap = await _storage.loadProgressMap();
-    _highlights = await _storage.loadHighlights();
-    _bookmarks = await _storage.loadBookmarks();
-    _readingStats = await _storage.loadStats();
+    _readerSettings = results[1] as ReaderSettings;
+    _progressMap = results[2] as Map<String, ReadingProgress>;
+    _highlights = results[3] as List<TextHighlight>;
+    _bookmarks = results[4] as List<BookBookmark>;
+    _readingStats = results[5] as ReadingStats;
 
-    final lastId = await _storage.loadLastBookId();
+    final lastId = results[6] as String?;
     _currentBookId =
         (lastId != null && _books.any((b) => b.id == lastId))
             ? lastId
@@ -127,6 +161,7 @@ class OfflineLibraryRepository extends LibraryRepository {
   void selectBook(String bookId) {
     if (_books.any((b) => b.id == bookId)) {
       _currentBookId = bookId;
+      _flushProgressNow();
       _storage.saveLastBookId(bookId);
       notifyListeners();
     }
@@ -138,43 +173,65 @@ class OfflineLibraryRepository extends LibraryRepository {
     required String fileName,
     String? savedLocalPath,
   }) async {
-    final parsed = await _parser.parseBytes(
-      bytes: bytes,
+    // Tách giải nén EPUB/PDF/DOCX sang luồng nền để không làm khựng giao diện khi file nặng
+    final Book parsed;
+    if (!kIsWeb && bytes.length >= 65536) {
+      parsed = await compute(
+        _parseBookInBackground,
+        _ParseBookArgs(
+          bytes: bytes,
+          fileName: fileName,
+          savedLocalPath: savedLocalPath,
+        ),
+      );
+    } else {
+      parsed = await _parser.parseBytes(
+        bytes: bytes,
+        fileName: fileName,
+        savedLocalPath: savedLocalPath,
+      );
+    }
+
+    // Sao lưu bản tệp gốc vào thư mục ngoại tuyến riêng của ứng dụng (Android/iOS)
+    final archivedPath = await VieNeuOnnxBridge.saveOfflineBookFile(
+      bookId: parsed.id,
       fileName: fileName,
-      savedLocalPath: savedLocalPath,
+      bytes: bytes,
     );
-    _books.add(parsed);
-    await _persistUserBooks();
-    _currentBookId = parsed.id;
-    await _storage.saveLastBookId(parsed.id);
+    final bookToStore = archivedPath != null
+        ? parsed.copyWith(localFilePath: archivedPath)
+        : parsed;
+
+    _books.add(bookToStore);
+    await _storage.saveSingleUserBook(bookToStore);
+    _currentBookId = bookToStore.id;
+    await _storage.saveLastBookId(bookToStore.id);
     onDataChanged?.call();
     notifyListeners();
-    return parsed;
+    return bookToStore;
   }
 
   @override
   Future<bool> deleteUserBook(String bookId) async {
     final idx = _books.indexWhere((b) => b.id == bookId);
     if (idx < 0 || _books[idx].isSample) return false;
-    _books.removeAt(idx);
+    final removed = _books.removeAt(idx);
     _progressMap.remove(bookId);
     _highlights.removeWhere((h) => h.bookId == bookId);
     _bookmarks.removeWhere((b) => b.bookId == bookId);
     if (_currentBookId == bookId && _books.isNotEmpty) {
       _currentBookId = _books.first.id;
     }
-    await _persistUserBooks();
-    await _storage.saveProgressMap(_progressMap);
-    await _storage.saveHighlights(_highlights);
-    await _storage.saveBookmarks(_bookmarks);
+    await Future.wait([
+      _storage.deleteSingleUserBook(bookId),
+      VieNeuOnnxBridge.deleteOfflineBookFile(removed.localFilePath),
+      _storage.saveProgressMap(_progressMap),
+      _storage.saveHighlights(_highlights),
+      _storage.saveBookmarks(_bookmarks),
+    ]);
     onDataChanged?.call();
     notifyListeners();
     return true;
-  }
-
-  Future<void> _persistUserBooks() async {
-    final userOnly = _books.where((b) => !b.isSample).toList();
-    await _storage.saveUserBooks(userOnly);
   }
 
   @override
@@ -188,9 +245,26 @@ class OfflineLibraryRepository extends LibraryRepository {
   @override
   Future<void> saveReadingProgress(ReadingProgress progress) async {
     _progressMap[progress.bookId] = progress;
-    await _storage.saveProgressMap(_progressMap);
     onDataChanged?.call();
     notifyListeners();
+    _progressFlushTimer?.cancel();
+    _progressFlushTimer = Timer(const Duration(milliseconds: 350), () {
+      _storage.saveProgressMap(_progressMap);
+    });
+  }
+
+  void _flushProgressNow() {
+    if (_progressFlushTimer?.isActive == true) {
+      _progressFlushTimer?.cancel();
+      _storage.saveProgressMap(_progressMap);
+    }
+  }
+
+  @override
+  void dispose() {
+    _flushProgressNow();
+    _progressFlushTimer?.cancel();
+    super.dispose();
   }
 
   @override

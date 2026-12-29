@@ -2,18 +2,24 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:church_reading_app/app.dart';
+import 'package:church_reading_app/core/theme/app_theme.dart';
 import 'package:church_reading_app/core/utils/text_utils.dart';
+import 'package:church_reading_app/models/annotation.dart';
 import 'package:church_reading_app/models/audio_models.dart';
 import 'package:church_reading_app/models/book.dart';
+import 'package:church_reading_app/models/community_models.dart';
 import 'package:church_reading_app/models/reader_settings.dart';
+import 'package:church_reading_app/models/resource_models.dart';
 import 'package:church_reading_app/services/ambient_sound_service.dart';
 import 'package:church_reading_app/services/book_parser_service.dart';
 import 'package:church_reading_app/services/lazibook_audio_controller.dart';
 import 'package:church_reading_app/services/local_storage_service.dart';
+import 'package:church_reading_app/services/offline_bible_service.dart';
 import 'package:church_reading_app/services/sample_books_data.dart';
 import 'package:church_reading_app/ui/audio/global_mini_player.dart';
 import 'package:church_reading_app/ui/audio/lazibook_player_bar.dart';
 import 'package:church_reading_app/ui/reader/page_curl_renderer.dart';
+import 'package:church_reading_app/ui/widgets/app_brand_logo.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -271,12 +277,18 @@ void main() {
     expect(find.byType(LaziBookPlayerBar), findsNothing);
     expect(find.text('Tạm dừng'), findsWidgets);
 
-    // 4. Open LaziBook Audio Sheet -> verify Thục Đoan ONNX voice is #1
+    // 4. Open LaziBook Audio Sheet -> verify Thục Đoan ONNX voice & offline chapter download card
     await tester.tap(find.text('Âm thanh'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
     expect(find.text('Phòng Audio LaziBook'), findsOneWidget);
     expect(find.text('Thục Đoan (Nữ Miền Nam)'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Tải sẵn chương này'),
+      240,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('Tải sẵn chương này'), findsOneWidget);
     await tester.tap(find.byTooltip('Đóng Phòng Audio'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
@@ -304,5 +316,212 @@ void main() {
       ),
       findsOneWidget,
     );
+
+    // 7. Brand logo is visible and generously sized on Library header
+    final logoFinder = find.byType(AppBrandLogo);
+    expect(logoFinder, findsOneWidget);
+    final logoWidget = tester.widget<AppBrandLogo>(logoFinder);
+    expect(logoWidget.size, greaterThanOrEqualTo(48));
+  });
+
+  group('Offline per-book storage, image cache & smooth TTS defaults', () {
+    test('caches decoded cover and block image bytes without redundant decode', () {
+      final pngBase64 = base64Encode(Uint8List.fromList([137, 80, 78, 71, 13, 10]));
+      final block = ContentBlock(
+        id: 'img_1',
+        type: ContentBlockType.image,
+        text: '',
+        imageBytesBase64: pngBase64,
+      );
+      final firstBlockBytes = block.decodedImageBytes;
+      final secondBlockBytes = block.decodedImageBytes;
+      expect(firstBlockBytes, isNotNull);
+      expect(identical(firstBlockBytes, secondBlockBytes), isTrue);
+
+      final book = Book(
+        id: 'cache_book',
+        title: 'Sách kiểm thử',
+        author: 'Hội Thánh',
+        description: 'Kiểm thử offline',
+        category: 'Sách đã nhập',
+        chapters: [BookChapter(id: 'c1', title: 'C1', blocks: [block])],
+        toc: const [],
+        coverBytesBase64: pngBase64,
+      );
+      expect(identical(book.decodedCoverBytes, book.decodedCoverBytes), isTrue);
+    });
+
+    test('saves, loads, migrates, and deletes individual offline user books cleanly',
+        () async {
+      final storage = LocalStorageService();
+      const parser = BookParserService();
+      final bookA = await parser.parseBytes(
+        bytes: Uint8List.fromList(utf8.encode('# Chương 1\n\nNội dung sách A.')),
+        fileName: 'sach_a.md',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      final bookB = await parser.parseBytes(
+        bytes: Uint8List.fromList(utf8.encode('# Chương 1\n\nNội dung sách B.')),
+        fileName: 'sach_b.md',
+      );
+
+      await storage.saveSingleUserBook(bookA);
+      await storage.saveSingleUserBook(bookB);
+
+      final loaded = await storage.loadUserBooks();
+      expect(loaded.map((b) => b.id), containsAll([bookA.id, bookB.id]));
+
+      await storage.deleteSingleUserBook(bookA.id);
+      final afterDelete = await storage.loadUserBooks();
+      expect(afterDelete.length, 1);
+      expect(afterDelete.first.id, bookB.id);
+    });
+
+    test('uses smooth natural sentence and paragraph pause defaults', () {
+      const defaults = AudioSettings();
+      expect(defaults.sentencePauseMs, lessThanOrEqualTo(100));
+      expect(defaults.paragraphPauseMs, lessThanOrEqualTo(260));
+    });
+  });
+
+  group('5 Book-Lover Experiences (Fonts, Offline Bible, Quiet Mode, Notebook, 1-File Backup)',
+      () {
+    test('maps bundled offline Vietnamese reading fonts accurately', () {
+      expect(ReaderFontFamily.serifClassic.fontFamilyName, 'Literata');
+      expect(ReaderFontFamily.bookLiterary.fontFamilyName, 'Lora');
+      expect(ReaderFontFamily.sansClean.fontFamilyName, 'BeVietnamPro');
+    });
+
+    test('detects and looks up Vietnamese Bible references 100% offline', () {
+      final matches = OfflineBibleService.findReferences(
+        'Hãy suy ngẫm Tv. 46:10, Giăng 3:16 và Phi-líp 4:6-7 trong giờ tĩnh nguyện.',
+      );
+      expect(matches.length, 3);
+      expect(matches[0].displayReference, 'Thi Thiên 46:10');
+      expect(matches[1].displayReference, 'Giăng 3:16');
+      expect(matches[2].displayReference, 'Phi-líp 4:6-7');
+
+      final john = OfflineBibleService.lookup(matches[1]);
+      expect(john.isExactOfflineMatch, isTrue);
+      expect(john.verseText, contains('Đức Chúa Trời yêu thương thế gian'));
+
+      final philRange = OfflineBibleService.lookup(matches[2]);
+      expect(philRange.isExactOfflineMatch, isTrue);
+      expect(philRange.verseText, contains('6'));
+      expect(philRange.verseText, contains('7'));
+
+      // Graceful fallback for a verse not in the curated table
+      final fallbackMatches =
+          OfflineBibleService.findReferences('Xem thêm Áp-đia 1:21.');
+      expect(fallbackMatches.length, 1);
+      final fallbackEntry = OfflineBibleService.lookup(fallbackMatches.first);
+      expect(fallbackEntry.isExactOfflineMatch, isFalse);
+      expect(fallbackEntry.verseText, isNotEmpty);
+    });
+
+    test('persists quietReadingMode cleanly in ReaderSettings JSON', () {
+      const settings = ReaderSettings(quietReadingMode: true);
+      final restored = ReaderSettings.fromJson(settings.toJson());
+      expect(restored.quietReadingMode, isTrue);
+    });
+
+    test('exports and restores complete 1-file JSON personal backup', () async {
+      final storage = LocalStorageService();
+      await storage.saveReaderSettings(
+        const ReaderSettings(
+          fontSize: 22,
+          quietReadingMode: true,
+          fontFamily: ReaderFontFamily.bookLiterary,
+        ),
+      );
+      await storage.saveProgressMap({
+        'book_demo': ReadingProgress(
+          bookId: 'book_demo',
+          chapterIndex: 2,
+          blockIndex: 5,
+          overallProgress: 0.65,
+          updatedAtIso: DateTime.now().toIso8601String(),
+        ),
+      });
+      await storage.saveHighlights([
+        const TextHighlight(
+          id: 'hl_1',
+          bookId: 'book_demo',
+          chapterIndex: 2,
+          blockIndex: 5,
+          selectedText: 'Hãy yên lặng và biết rằng Ta là Đức Chúa Trời.',
+          color: HighlightColor.yellow,
+          note: 'Câu Kinh Thánh yêu thích',
+          createdAtIso: '2026-12-29T10:00:00.000Z',
+        ),
+      ]);
+      await storage.savePrayers([
+        const PrayerRequest(
+          id: 'pr_1',
+          authorName: 'Anh Nam',
+          content: 'Cầu nguyện cho Hội Thánh luôn bình an.',
+          createdAtIso: '2026-12-29T10:00:00.000Z',
+        ),
+      ]);
+      await storage.saveProfile(
+        const UserProfile(
+          displayName: 'Độc giả Thiên Thư',
+          churchName: 'Hội Thánh Bình An',
+        ),
+      );
+
+      final exported = await storage.exportPersonalBackupJson();
+
+      // Reset SharedPreferences completely (simulating a brand new device)
+      SharedPreferences.setMockInitialValues({});
+      final freshStorage = LocalStorageService();
+      await freshStorage.importPersonalBackupJson(exported);
+
+      final restoredSettings = await freshStorage.loadReaderSettings();
+      expect(restoredSettings.fontSize, 22);
+      expect(restoredSettings.quietReadingMode, isTrue);
+      expect(restoredSettings.fontFamily, ReaderFontFamily.bookLiterary);
+
+      final restoredProgress = await freshStorage.loadProgressMap();
+      expect(restoredProgress['book_demo']?.chapterIndex, 2);
+      expect(restoredProgress['book_demo']?.blockIndex, 5);
+
+      final restoredHighlights = await freshStorage.loadHighlights();
+      expect(restoredHighlights.length, 1);
+      expect(restoredHighlights.first.note, 'Câu Kinh Thánh yêu thích');
+
+      final restoredPrayers = await freshStorage.loadPrayers();
+      expect(restoredPrayers?.length, 1);
+      expect(
+        restoredPrayers?.first.content,
+        'Cầu nguyện cho Hội Thánh luôn bình an.',
+      );
+
+      final restoredProfile = await freshStorage.loadProfile();
+      expect(restoredProfile.displayName, 'Độc giả Thiên Thư');
+      expect(restoredProfile.churchName, 'Hội Thánh Bình An');
+    });
+
+    testWidgets(
+        'Library displays Daily Resurface card and opens Quotes Notebook cleanly',
+        (WidgetTester tester) async {
+      await tester.pumpWidget(
+        const ChurchReadingApp(enableAudioPlatformPlugins: false),
+      );
+      await tester.pumpAndSettle();
+
+      // Daily Resurface card is visible on Library screen
+      expect(find.text('Suy ngẫm hôm nay'), findsOneWidget);
+      expect(find.text('Câu khác'), findsOneWidget);
+
+      // Tap "Sổ tay" button to open QuotesNotebookScreen
+      final notebookBtn = find.textContaining('Sổ tay');
+      expect(notebookBtn, findsWidgets);
+      await tester.ensureVisible(notebookBtn.first);
+      await tester.tap(notebookBtn.first);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Sổ tay trích dẫn (0)'), findsOneWidget);
+    });
   });
 }

@@ -8,6 +8,7 @@ import 'package:church_reading_app/models/reader_settings.dart';
 import 'package:church_reading_app/services/community_repository.dart';
 import 'package:church_reading_app/services/lazibook_audio_controller.dart';
 import 'package:church_reading_app/services/library_repository.dart';
+import 'package:church_reading_app/services/offline_bible_service.dart';
 import 'package:church_reading_app/services/resources_repository.dart';
 import 'package:church_reading_app/ui/audio/lazibook_audio_sheet.dart';
 import 'package:church_reading_app/ui/audio/lazibook_player_bar.dart';
@@ -17,6 +18,7 @@ import 'package:church_reading_app/ui/reader/cross_ref_sheet.dart';
 import 'package:church_reading_app/ui/reader/footnote_popup.dart';
 import 'package:church_reading_app/ui/reader/page_curl_renderer.dart';
 import 'package:church_reading_app/ui/reader/quote_card_sheet.dart';
+import 'package:church_reading_app/ui/reader/scripture_lookup_popup.dart';
 import 'package:church_reading_app/ui/reader/toc_drawer_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -24,8 +26,7 @@ import 'package:material_ui/material_ui.dart';
 /// - Lật trang 3D kiểu Apple Books / Trượt ngang / Cuộn dọc
 /// - Tự động 2 trang song song có rãnh gáy sách khi xoay ngang iPad (`width > height && width >= 768`)
 /// - Giữ nguyên đúng đoạn văn đang đọc khi đổi cỡ chữ, giãn dòng hoặc xoay màn hình
-/// - Thanh công cụ nổi gọn gàng (Mục lục, Aa, Audio LaziBook, Tìm kiếm, Đánh dấu)
-/// - Nhấn đúp đoạn văn để nghe ngay từ câu đó, hoặc nhấn giữ để Tô sáng 5 màu / Ghi chú / Thẻ trích dẫn / Tra chéo
+/// - Đồng bộ Đọc ↔ Nghe 2 chiều + Chạm địa chỉ Kinh Thánh xem ngay offline + Chế độ Tĩnh lặng tuyệt đối
 class ReaderScreen extends StatefulWidget {
   const ReaderScreen({
     super.key,
@@ -35,6 +36,8 @@ class ReaderScreen extends StatefulWidget {
     required this.resources,
     required this.palette,
     required this.onBackToLibrary,
+    this.initialChapterIndex,
+    this.initialBlockIndex,
   });
 
   final LibraryRepository library;
@@ -43,6 +46,8 @@ class ReaderScreen extends StatefulWidget {
   final ResourcesRepository resources;
   final ReadingPalette palette;
   final VoidCallback onBackToLibrary;
+  final int? initialChapterIndex;
+  final int? initialBlockIndex;
 
   @override
   State<ReaderScreen> createState() => _ReaderScreenState();
@@ -55,6 +60,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   int _logicalPageIndex = 0;
   bool _chromeVisible = true;
   bool _showAudioBar = false;
+  bool _needsInitialPageSync = true;
 
   late PageController _pageController;
   final ScrollController _scrollController = ScrollController();
@@ -65,7 +71,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
   void initState() {
     super.initState();
     _pageController = PageController();
-    _syncFromBook(widget.library.currentBook);
+    _syncFromBook(
+      widget.library.currentBook,
+      overrideChapter: widget.initialChapterIndex,
+      overrideBlock: widget.initialBlockIndex,
+    );
     widget.audio.addListener(_onAudioTick);
     _readingStatsTimer = Timer.periodic(const Duration(seconds: 20), (_) {
       if (mounted && !widget.audio.isPlaying) {
@@ -82,14 +92,30 @@ class _ReaderScreenState extends State<ReaderScreen> {
     }
   }
 
-  void _syncFromBook(Book book) {
+  void _syncFromBook(
+    Book book, {
+    int? overrideChapter,
+    int? overrideBlock,
+  }) {
     _loadedBookId = book.id;
+    final audioSentence = widget.audio.activeBook?.id == book.id
+        ? widget.audio.currentSentence
+        : null;
     final saved = widget.library.progressMap[book.id];
-    _chapterIndex =
-        (saved?.chapterIndex ?? 0).clamp(0, book.chapters.length - 1);
-    _anchorBlockIndex = saved?.blockIndex ?? 0;
+    final targetChapter = overrideChapter ??
+        audioSentence?.chapterIndex ??
+        saved?.chapterIndex ??
+        0;
+    final targetBlock = overrideBlock ??
+        audioSentence?.blockIndex ??
+        saved?.blockIndex ??
+        0;
+
+    _chapterIndex = targetChapter.clamp(0, book.chapters.length - 1);
+    _anchorBlockIndex = targetBlock;
     _logicalPageIndex = 0;
     _showAudioBar = false;
+    _needsInitialPageSync = true;
   }
 
   void _onAudioTick() {
@@ -255,6 +281,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
       builder: (_) => LaziBookAudioSheet(
         audio: widget.audio,
         palette: widget.palette,
+        currentBook: widget.library.currentBook,
+        currentChapterIndex: _chapterIndex,
       ),
     );
   }
@@ -624,13 +652,24 @@ class _ReaderScreenState extends State<ReaderScreen> {
                           ? preservedLogicalPage ~/ 2
                           : preservedLogicalPage;
 
-                      if (_pageController.hasClients) {
+                      final maxSpreads = isTwoPage
+                          ? (pages.length / 2).ceil()
+                          : pages.length;
+
+                      if (_needsInitialPageSync) {
+                        _needsInitialPageSync = false;
+                        _logicalPageIndex = preservedLogicalPage;
+                        if (targetSpread > 0) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted && _pageController.hasClients) {
+                              _pageController.jumpToPage(targetSpread);
+                            }
+                          });
+                        }
+                      } else if (_pageController.hasClients) {
                         final currentSpread =
                             (_pageController.page ?? 0).round();
-                        if (currentSpread >=
-                            (isTwoPage
-                                ? (pages.length / 2).ceil()
-                                : pages.length)) {
+                        if (currentSpread >= maxSpreads) {
                           WidgetsBinding.instance.addPostFrameCallback((_) {
                             if (mounted && _pageController.hasClients) {
                               _pageController.jumpToPage(targetSpread);
@@ -727,7 +766,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 13.5,
+                    fontSize: 16,
                     fontWeight: FontWeight.w700,
                     color: palette.textPrimary,
                   ),
@@ -737,33 +776,34 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 11,
+                    fontSize: 13.5,
                     color: palette.textSecondary,
                   ),
                 ),
               ],
             ),
           ),
-          // Khi đang nghe sách & thanh audio đã ẩn -> nút nhỏ gọn trên thanh trên để tạm dừng nhanh
+          // Khi đang nghe sách & thanh audio đã ẩn -> nút gọn rõ trên thanh trên để tạm dừng nhanh
           if (widget.audio.isPlaying)
             InkWell(
               onTap: () => widget.audio.pause(),
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(18),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(
                   color: palette.accentSoft,
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(18),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.pause_rounded, size: 16, color: palette.accent),
-                    const SizedBox(width: 2),
+                    Icon(Icons.pause_rounded, size: 18, color: palette.accent),
+                    const SizedBox(width: 3),
                     Text(
                       'Tạm dừng',
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 13,
                         fontWeight: FontWeight.w700,
                         color: palette.accent,
                       ),
@@ -775,7 +815,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
           IconButton(
             tooltip: 'Tìm trong sách & Tham chiếu chéo',
             onPressed: () => _openSearchSheet(),
-            icon: Icon(Icons.search_rounded, size: 21, color: palette.textPrimary),
+            icon:
+                Icon(Icons.search_rounded, size: 24, color: palette.textPrimary),
           ),
           IconButton(
             tooltip: isBookmarked ? 'Bỏ đánh dấu trang' : 'Đánh dấu trang',
@@ -797,7 +838,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
               isBookmarked
                   ? Icons.bookmark_rounded
                   : Icons.bookmark_border_rounded,
-              size: 21,
+              size: 24,
               color: isBookmarked ? palette.accent : palette.textPrimary,
             ),
           ),
@@ -806,7 +847,45 @@ class _ReaderScreenState extends State<ReaderScreen> {
     );
   }
 
+  void _openScriptureLookup(BibleReferenceMatch ref) {
+    final entry = OfflineBibleService.lookup(ref);
+    final readerSettings = widget.library.readerSettings;
+    final book = widget.library.currentBook;
+    ScriptureLookupPopup.show(
+      context,
+      entry: entry,
+      palette: widget.palette,
+      baseFontSize: readerSettings.fontSize,
+      fontFamily: readerSettings.fontFamily.fontFamilyName,
+      fontFamilyFallback: readerSettings.fontFamily.fallbackFonts,
+      onSaveToNotebook: () async {
+        await widget.library.addHighlight(
+          TextHighlight(
+            id: 'hl_${DateTime.now().millisecondsSinceEpoch}',
+            bookId: book.id,
+            chapterIndex: _chapterIndex,
+            blockIndex: _anchorBlockIndex,
+            selectedText: '${entry.verseText} (${entry.reference})',
+            color: HighlightColor.yellow,
+            note: 'Trích từ ${entry.reference} khi đọc "${book.title}"',
+            createdAtIso: DateTime.now().toIso8601String(),
+          ),
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Đã lưu ${entry.reference} vào Sổ tay trích dẫn.'),
+            ),
+          );
+        }
+      },
+    );
+  }
+
   Widget _buildMinimalRunningHeader(Book book, BookChapter chapter) {
+    if (widget.library.readerSettings.quietReadingMode) {
+      return const SizedBox(height: 6);
+    }
     final palette = widget.palette;
     return Padding(
       padding: const EdgeInsets.fromLTRB(22, 8, 22, 2),
@@ -818,8 +897,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 11,
-                color: palette.textSecondary.withValues(alpha: 0.78),
+                fontSize: 13,
+                color: palette.textSecondary.withValues(alpha: 0.82),
                 fontWeight: FontWeight.w500,
               ),
             ),
@@ -829,8 +908,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 11,
-              color: palette.textSecondary.withValues(alpha: 0.65),
+              fontSize: 13,
+              color: palette.textSecondary.withValues(alpha: 0.72),
             ),
           ),
         ],
@@ -848,7 +927,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   }) {
     final palette = widget.palette;
     final readerSettings = widget.library.readerSettings;
-    final usableHeight = (pageHeight - 54.0).clamp(180.0, 2200.0);
+    final usableHeight = (pageHeight - 58.0).clamp(180.0, 2200.0);
     final imgCap = (usableHeight * 0.56).clamp(120.0, 260.0);
 
     return Center(
@@ -883,6 +962,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                           endChar: frag.endChar,
                           isContinuation: frag.isContinuation,
                           maxImageHeight: imgCap,
+                          onScriptureTap: _openScriptureLookup,
                           onFootnoteTap: (fn) => FootnotePopup.show(
                             context,
                             footnote: fn,
@@ -907,30 +987,31 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   ),
                 ),
               ),
-              // Subtle Apple Books page footer
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'Chương ${_chapterIndex + 1}/${book.chapters.length}',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: palette.textSecondary,
+              // Subtle Apple Books page footer (ẩn hoàn toàn khi bật Chế độ Tĩnh lặng tuyệt đối)
+              if (!readerSettings.quietReadingMode)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Chương ${_chapterIndex + 1}/${book.chapters.length}',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: palette.textSecondary,
+                        ),
                       ),
-                    ),
-                    Text(
-                      'Trang ${slice.pageIndex + 1} / $totalPages',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: palette.textSecondary,
+                      Text(
+                        'Trang ${slice.pageIndex + 1} / $totalPages',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: palette.textSecondary,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
             ],
           ),
         ),
@@ -996,6 +1077,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 activeSentence: activeSentence,
                 activeWordStart: widget.audio.activeWordStart,
                 activeWordEnd: widget.audio.activeWordEnd,
+                onScriptureTap: _openScriptureLookup,
                 onFootnoteTap: (fn) => FootnotePopup.show(
                   context,
                   footnote: fn,
@@ -1025,7 +1107,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   Widget _buildBottomActionPill(Book book, BookChapter chapter) {
     final palette = widget.palette;
     return Container(
-      padding: const EdgeInsets.fromLTRB(10, 4, 10, 5),
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
       decoration: BoxDecoration(
         color: palette.surface,
         border: Border(top: BorderSide(color: palette.divider, width: 0.6)),
@@ -1096,20 +1178,20 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(12),
       child: Container(
-        constraints: const BoxConstraints(minWidth: 52, minHeight: 42),
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        constraints: const BoxConstraints(minWidth: 56, minHeight: 50),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 19, color: color),
-            const SizedBox(height: 1),
+            Icon(icon, size: 23, color: color),
+            const SizedBox(height: 3),
             Text(
               label,
               style: TextStyle(
-                fontSize: 10,
-                fontWeight: highlighted ? FontWeight.w700 : FontWeight.w500,
+                fontSize: 12.5,
+                fontWeight: highlighted ? FontWeight.w700 : FontWeight.w600,
                 color: color,
               ),
             ),

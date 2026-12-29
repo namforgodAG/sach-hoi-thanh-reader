@@ -10,14 +10,15 @@ import 'package:church_reading_app/services/vieneu_onnx_bridge.dart';
 import 'package:church_reading_app/ui/audio/global_mini_player.dart';
 import 'package:church_reading_app/ui/community/community_screen.dart';
 import 'package:church_reading_app/ui/library/library_screen.dart';
+import 'package:church_reading_app/ui/library/quotes_notebook_screen.dart';
 import 'package:church_reading_app/ui/reader/reader_screen.dart';
 import 'package:church_reading_app/ui/resources/resources_screen.dart';
 import 'package:church_reading_app/ui/settings/settings_profile_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Khung điều hướng chính với thanh taskbar nhỏ gọn:
-/// - 3 tab gọn: Thư viện • Cộng đồng • Tư liệu / Video
-/// - Đọc sách mở ra thành cửa sổ toàn màn hình riêng khi bấm vào cuốn sách trong Thư viện (giống Apple Books).
+/// Khung điều hướng chính với thanh taskbar gọn rõ:
+/// - 3 tab chính: Thư viện • Cộng đồng • Tư liệu / Video
+/// - Đọc sách mở ra thành cửa sổ toàn màn hình riêng khi bấm vào cuốn sách (giống Apple Books).
 class MainShell extends StatefulWidget {
   const MainShell({
     super.key,
@@ -45,15 +46,20 @@ class MainShell extends StatefulWidget {
 class _MainShellState extends State<MainShell> {
   int _selectedIndex = 0;
 
-  void _openBookWindow(Book book, {bool autoPlayAudio = false}) {
+  void _openBookWindow(
+    Book book, {
+    bool autoPlayAudio = false,
+    int? chapterIndex,
+    int? blockIndex,
+  }) {
     widget.library.selectBook(book.id);
     if (autoPlayAudio) {
       VieNeuOnnxBridge.unlockAudio();
       final saved = widget.library.progressMap[book.id];
       widget.audio.playFromPosition(
         book: book,
-        chapterIndex: saved?.chapterIndex ?? 0,
-        blockIndex: saved?.blockIndex ?? 0,
+        chapterIndex: chapterIndex ?? saved?.chapterIndex ?? 0,
+        blockIndex: blockIndex ?? saved?.blockIndex ?? 0,
       );
     }
     Navigator.of(context).push(
@@ -74,6 +80,8 @@ class _MainShellState extends State<MainShell> {
             palette: ReadingPalette.fromPreset(
               widget.library.readerSettings.themePreset,
             ),
+            initialChapterIndex: chapterIndex,
+            initialBlockIndex: blockIndex,
             onBackToLibrary: () => Navigator.of(innerCtx).maybePop(),
           ),
         ),
@@ -97,6 +105,29 @@ class _MainShellState extends State<MainShell> {
     );
   }
 
+  void _openQuotesNotebook() {
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => AnimatedBuilder(
+          animation: Listenable.merge([widget.library, widget.community]),
+          builder: (ctx, _) => QuotesNotebookScreen(
+            library: widget.library,
+            community: widget.community,
+            palette: ReadingPalette.fromPreset(
+              widget.library.readerSettings.themePreset,
+            ),
+            onJumpToBookPosition: (book, chIdx, bIdx) => _openBookWindow(
+              book,
+              chapterIndex: chIdx,
+              blockIndex: bIdx,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _openSettings() {
     Navigator.push(
       context,
@@ -110,6 +141,8 @@ class _MainShellState extends State<MainShell> {
           builder: (ctx, _) => SettingsProfileScreen(
             library: widget.library,
             audio: widget.audio,
+            community: widget.community,
+            resources: widget.resources,
             syncService: widget.syncService,
             storage: widget.storage,
             palette: ReadingPalette.fromPreset(
@@ -137,8 +170,14 @@ class _MainShellState extends State<MainShell> {
                 audio: widget.audio,
                 palette: palette,
                 onOpenBook: (book) => _openBookWindow(book),
+                onOpenBookAt: (book, chIdx, bIdx) => _openBookWindow(
+                  book,
+                  chapterIndex: chIdx,
+                  blockIndex: bIdx,
+                ),
                 onListenBook: (book) =>
                     _openBookWindow(book, autoPlayAudio: true),
+                onOpenQuotesNotebook: _openQuotesNotebook,
                 onOpenSettings: _openSettings,
               ),
               CommunityScreen(
@@ -169,23 +208,23 @@ class _MainShellState extends State<MainShell> {
         ],
       ),
       bottomNavigationBar: NavigationBar(
-        height: 54,
+        height: 68,
         selectedIndex: _selectedIndex,
         onDestinationSelected: (idx) => setState(() => _selectedIndex = idx),
         destinations: const [
           NavigationDestination(
-            icon: Icon(Icons.auto_stories_outlined, size: 20),
-            selectedIcon: Icon(Icons.auto_stories_rounded, size: 20),
+            icon: Icon(Icons.auto_stories_outlined, size: 25),
+            selectedIcon: Icon(Icons.auto_stories_rounded, size: 25),
             label: 'Thư viện',
           ),
           NavigationDestination(
-            icon: Icon(Icons.groups_outlined, size: 20),
-            selectedIcon: Icon(Icons.groups_rounded, size: 20),
+            icon: Icon(Icons.groups_outlined, size: 25),
+            selectedIcon: Icon(Icons.groups_rounded, size: 25),
             label: 'Cộng đồng',
           ),
           NavigationDestination(
-            icon: Icon(Icons.ondemand_video_outlined, size: 20),
-            selectedIcon: Icon(Icons.ondemand_video_rounded, size: 20),
+            icon: Icon(Icons.ondemand_video_outlined, size: 25),
+            selectedIcon: Icon(Icons.ondemand_video_rounded, size: 25),
             label: 'Tư liệu / Video',
           ),
         ],

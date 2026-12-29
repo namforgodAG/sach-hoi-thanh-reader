@@ -52,6 +52,7 @@ class ReaderSettings {
     this.pageTurnStyle = PageTurnStyle.curl,
     this.twoPageSpreadOnWide = true,
     this.brightnessLevel = 1.0,
+    this.quietReadingMode = false,
   });
 
   final ReadingThemePreset themePreset;
@@ -62,6 +63,7 @@ class ReaderSettings {
   final PageTurnStyle pageTurnStyle;
   final bool twoPageSpreadOnWide;
   final double brightnessLevel;
+  final bool quietReadingMode;
 
   ReaderSettings copyWith({
     ReadingThemePreset? themePreset,
@@ -72,6 +74,7 @@ class ReaderSettings {
     PageTurnStyle? pageTurnStyle,
     bool? twoPageSpreadOnWide,
     double? brightnessLevel,
+    bool? quietReadingMode,
   }) {
     return ReaderSettings(
       themePreset: themePreset ?? this.themePreset,
@@ -82,6 +85,7 @@ class ReaderSettings {
       pageTurnStyle: pageTurnStyle ?? this.pageTurnStyle,
       twoPageSpreadOnWide: twoPageSpreadOnWide ?? this.twoPageSpreadOnWide,
       brightnessLevel: brightnessLevel ?? this.brightnessLevel,
+      quietReadingMode: quietReadingMode ?? this.quietReadingMode,
     );
   }
 
@@ -94,6 +98,7 @@ class ReaderSettings {
         'pageTurnStyle': pageTurnStyle.name,
         'twoPageSpreadOnWide': twoPageSpreadOnWide,
         'brightnessLevel': brightnessLevel,
+        'quietReadingMode': quietReadingMode,
       };
 
   factory ReaderSettings.fromJson(Map<String, dynamic> json) => ReaderSettings(
@@ -119,5 +124,6 @@ class ReaderSettings {
         ),
         twoPageSpreadOnWide: json['twoPageSpreadOnWide'] as bool? ?? true,
         brightnessLevel: (json['brightnessLevel'] as num?)?.toDouble() ?? 1.0,
+        quietReadingMode: json['quietReadingMode'] as bool? ?? false,
       );
 }

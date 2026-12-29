@@ -9,9 +9,14 @@ import 'package:church_reading_app/models/resource_models.dart';
 import 'package:church_reading_app/services/vieneu_onnx_bridge.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Lưu trữ ngoại tuyến hoàn toàn trên thiết bị (SharedPreferences + IndexedDB/File cho sách dung lượng lớn).
+/// Lưu trữ ngoại tuyến hoàn toàn trên thiết bị:
+/// - SharedPreferences cho cài đặt, tiến độ, ghi chú, tô sáng, mục lục nhỏ
+/// - Tách riêng từng cuốn sách (`v2_book_<id>`) vào File ghi nguyên tử (Android/iOS) hoặc IndexedDB (Web)
+///   để mở app siêu nhẹ, nhập/xóa từng cuốn không phải ghi lại toàn bộ thư viện.
 class LocalStorageService {
   static const _kUserBooks = 'v1_user_books';
+  static const _kUserBooksIndexV2 = 'v2_user_books_index';
+  static const _kUserBookPrefixV2 = 'v2_book_';
   static const _kProgress = 'v1_reading_progress';
   static const _kReaderSettings = 'v1_reader_settings';
   static const _kAudioSettings = 'v1_audio_settings';
@@ -30,36 +35,140 @@ class LocalStorageService {
   Future<SharedPreferences> _ensurePrefs() async =>
       _prefs ??= await SharedPreferences.getInstance();
 
+  String _bookStorageKey(String bookId) => '$_kUserBookPrefixV2$bookId';
+
+  Future<List<String>?> _loadUserBookIdsV2() async {
+    final prefs = await _ensurePrefs();
+    final raw = prefs.getString(_kUserBooksIndexV2);
+    if (raw == null) return null;
+    try {
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list.map((e) => e.toString()).toList();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _saveUserBookIdsV2(List<String> ids) async {
+    final prefs = await _ensurePrefs();
+    await prefs.setString(_kUserBooksIndexV2, jsonEncode(ids));
+  }
+
+  Future<Book?> _readBookPayload(String key) async {
+    try {
+      final largeRaw = await VieNeuOnnxBridge.readLargeString(key);
+      if (largeRaw.isNotEmpty) {
+        return Book.fromJson(jsonDecode(largeRaw) as Map<String, dynamic>);
+      }
+    } catch (_) {}
+    try {
+      final prefs = await _ensurePrefs();
+      final raw = prefs.getString(key);
+      if (raw != null && raw.isNotEmpty) {
+        return Book.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> _writeBookPayload(String key, Book book) async {
+    final encoded = jsonEncode(book.toJson());
+    final savedLarge = await VieNeuOnnxBridge.writeLargeString(key, encoded);
+    if (!savedLarge) {
+      try {
+        final prefs = await _ensurePrefs();
+        await prefs.setString(key, encoded);
+      } catch (_) {
+        // Bỏ qua lỗi vượt hạn mức localStorage — sách vẫn mở đọc ngay trong phiên hiện tại
+      }
+    }
+  }
+
+  Future<void> _deleteBookPayload(String key) async {
+    await VieNeuOnnxBridge.deleteLargeString(key);
+    try {
+      final prefs = await _ensurePrefs();
+      await prefs.remove(key);
+    } catch (_) {}
+  }
+
   Future<List<Book>> loadUserBooks() async {
+    // 1. Ưu tiên cấu trúc tách từng cuốn v2 (nhanh, nhẹ, song song)
+    final v2Ids = await _loadUserBookIdsV2();
+    if (v2Ids != null) {
+      if (v2Ids.isEmpty) return [];
+      final loaded = await Future.wait(
+        v2Ids.map((id) => _readBookPayload(_bookStorageKey(id))),
+      );
+      return loaded.whereType<Book>().toList();
+    }
+
+    // 2. Tự động đọc và chuyển đổi (migrate) dữ liệu cũ v1 nếu thiết bị đã có sách từ trước
+    List<Book> legacyBooks = [];
     try {
       final largeRaw = await VieNeuOnnxBridge.readLargeString(_kUserBooks);
       if (largeRaw.isNotEmpty) {
         final decoded = jsonDecode(largeRaw) as List<dynamic>;
-        return decoded
+        legacyBooks = decoded
             .map((e) => Book.fromJson(e as Map<String, dynamic>))
             .toList();
       }
     } catch (_) {}
 
-    final prefs = await _ensurePrefs();
-    final raw = prefs.getString(_kUserBooks);
-    if (raw == null || raw.isEmpty) return [];
-    final decoded = jsonDecode(raw) as List<dynamic>;
-    return decoded.map((e) => Book.fromJson(e as Map<String, dynamic>)).toList();
+    if (legacyBooks.isEmpty) {
+      final prefs = await _ensurePrefs();
+      final raw = prefs.getString(_kUserBooks);
+      if (raw != null && raw.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(raw) as List<dynamic>;
+          legacyBooks = decoded
+              .map((e) => Book.fromJson(e as Map<String, dynamic>))
+              .toList();
+        } catch (_) {}
+      }
+    }
+
+    if (legacyBooks.isNotEmpty) {
+      await saveUserBooks(legacyBooks);
+      await VieNeuOnnxBridge.deleteLargeString(_kUserBooks);
+      try {
+        final prefs = await _ensurePrefs();
+        await prefs.remove(_kUserBooks);
+      } catch (_) {}
+    }
+    return legacyBooks;
+  }
+
+  /// Lưu 1 cuốn sách mới/cập nhật trực tiếp mà không phải mã hóa lại các cuốn khác.
+  Future<void> saveSingleUserBook(Book book) async {
+    final ids = List<String>.from(await _loadUserBookIdsV2() ?? const []);
+    await _writeBookPayload(_bookStorageKey(book.id), book);
+    if (!ids.contains(book.id)) {
+      ids.add(book.id);
+    }
+    await _saveUserBookIdsV2(ids);
+  }
+
+  /// Xóa dữ liệu ngoại tuyến của đúng 1 cuốn sách khi người dùng gỡ bỏ.
+  Future<void> deleteSingleUserBook(String bookId) async {
+    final ids = List<String>.from(await _loadUserBookIdsV2() ?? const []);
+    ids.remove(bookId);
+    await _saveUserBookIdsV2(ids);
+    await _deleteBookPayload(_bookStorageKey(bookId));
   }
 
   Future<void> saveUserBooks(List<Book> books) async {
-    final encoded = jsonEncode(books.map((e) => e.toJson()).toList());
-    final savedLarge =
-        await VieNeuOnnxBridge.writeLargeString(_kUserBooks, encoded);
-    if (!savedLarge) {
-      try {
-        final prefs = await _ensurePrefs();
-        await prefs.setString(_kUserBooks, encoded);
-      } catch (_) {
-        // Bỏ qua lỗi vượt hạn mức localStorage — sách vẫn hiển thị ngay trong phiên hiện tại
-      }
-    }
+    final oldIds = await _loadUserBookIdsV2() ?? const [];
+    final nextIds = books.map((b) => b.id).toList();
+    final nextIdSet = nextIds.toSet();
+
+    await Future.wait([
+      for (final book in books) _writeBookPayload(_bookStorageKey(book.id), book),
+      for (final staleId in oldIds)
+        if (!nextIdSet.contains(staleId))
+          _deleteBookPayload(_bookStorageKey(staleId)),
+    ]);
+    await _saveUserBookIdsV2(nextIds);
   }
 
   Future<Map<String, ReadingProgress>> loadProgressMap() async {
@@ -246,24 +355,39 @@ class LocalStorageService {
     await prefs.setString(_kProfile, jsonEncode(profile.toJson()));
   }
 
-  /// Xuất toàn bộ dữ liệu cá nhân (tiến độ, tô sáng, bookmark, cầu thay, cài đặt) thành chuỗi JSON.
+  /// Xuất toàn bộ dữ liệu cá nhân (tiến độ, tô sáng, ghi chú, dấu trang, cầu thay, nhóm nhỏ, thảo luận, cài đặt) thành 1 tệp JSON hoàn chỉnh.
   Future<String> exportPersonalBackupJson() async {
     final payload = {
+      'backupVersion': 2,
+      'appName': 'Thiên Thư',
       'exportedAt': DateTime.now().toIso8601String(),
+      'lastBookId': await loadLastBookId(),
       'readerSettings': (await loadReaderSettings()).toJson(),
       'audioSettings': (await loadAudioSettings()).toJson(),
+      'stats': (await loadStats()).toJson(),
       'progress': (await loadProgressMap()).map((k, v) => MapEntry(k, v.toJson())),
       'highlights': (await loadHighlights()).map((e) => e.toJson()).toList(),
       'bookmarks': (await loadBookmarks()).map((e) => e.toJson()).toList(),
       'prayers': (await loadPrayers() ?? []).map((e) => e.toJson()).toList(),
+      'groups': (await loadGroups() ?? []).map((e) => e.toJson()).toList(),
+      'discussions':
+          (await loadDiscussions() ?? []).map((e) => e.toJson()).toList(),
+      'videos': (await loadVideos() ?? []).map((e) => e.toJson()).toList(),
       'profile': (await loadProfile()).toJson(),
     };
     return const JsonEncoder.withIndent('  ').convert(payload);
   }
 
-  /// Khôi phục dữ liệu cá nhân từ chuỗi JSON sao lưu.
+  /// Khôi phục trọn vẹn dữ liệu cá nhân từ chuỗi JSON sao lưu.
   Future<void> importPersonalBackupJson(String rawJson) async {
-    final data = jsonDecode(rawJson) as Map<String, dynamic>;
+    final decoded = jsonDecode(rawJson);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Định dạng tệp sao lưu không hợp lệ.');
+    }
+    final data = decoded;
+    if (data['lastBookId'] is String && (data['lastBookId'] as String).isNotEmpty) {
+      await saveLastBookId(data['lastBookId'] as String);
+    }
     if (data['readerSettings'] is Map<String, dynamic>) {
       await saveReaderSettings(
         ReaderSettings.fromJson(data['readerSettings'] as Map<String, dynamic>),
@@ -273,6 +397,23 @@ class LocalStorageService {
       await saveAudioSettings(
         AudioSettings.fromJson(data['audioSettings'] as Map<String, dynamic>),
       );
+    }
+    if (data['stats'] is Map<String, dynamic>) {
+      await saveStats(
+        ReadingStats.fromJson(data['stats'] as Map<String, dynamic>),
+      );
+    }
+    if (data['progress'] is Map<String, dynamic>) {
+      final rawProgress = data['progress'] as Map<String, dynamic>;
+      final restored = <String, ReadingProgress>{};
+      for (final entry in rawProgress.entries) {
+        if (entry.value is Map<String, dynamic>) {
+          restored[entry.key] = ReadingProgress.fromJson(
+            entry.value as Map<String, dynamic>,
+          );
+        }
+      }
+      await saveProgressMap(restored);
     }
     if (data['highlights'] is List<dynamic>) {
       await saveHighlights(
@@ -287,6 +428,38 @@ class LocalStorageService {
             .map((e) => BookBookmark.fromJson(e as Map<String, dynamic>))
             .toList(),
       );
+    }
+    if (data['prayers'] is List<dynamic>) {
+      final list = (data['prayers'] as List<dynamic>)
+          .map((e) => PrayerRequest.fromJson(e as Map<String, dynamic>))
+          .toList();
+      if (list.isNotEmpty) {
+        await savePrayers(list);
+      }
+    }
+    if (data['groups'] is List<dynamic>) {
+      final list = (data['groups'] as List<dynamic>)
+          .map((e) => SmallGroup.fromJson(e as Map<String, dynamic>))
+          .toList();
+      if (list.isNotEmpty) {
+        await saveGroups(list);
+      }
+    }
+    if (data['discussions'] is List<dynamic>) {
+      final list = (data['discussions'] as List<dynamic>)
+          .map((e) => DiscussionPost.fromJson(e as Map<String, dynamic>))
+          .toList();
+      if (list.isNotEmpty) {
+        await saveDiscussions(list);
+      }
+    }
+    if (data['videos'] is List<dynamic>) {
+      final list = (data['videos'] as List<dynamic>)
+          .map((e) => VideoResource.fromJson(e as Map<String, dynamic>))
+          .toList();
+      if (list.isNotEmpty) {
+        await saveVideos(list);
+      }
     }
     if (data['profile'] is Map<String, dynamic>) {
       await saveProfile(

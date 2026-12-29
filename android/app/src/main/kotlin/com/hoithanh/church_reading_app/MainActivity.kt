@@ -46,7 +46,7 @@ class MainActivity : FlutterActivity() {
                     ensureNotificationPermissionIfNeeded()
                     val intent = Intent(this, BackgroundAudioService::class.java).apply {
                         action = BackgroundAudioService.ACTION_UPDATE
-                        putExtra("bookTitle", call.argument<String>("bookTitle") ?: "Sách Hội Thánh")
+                        putExtra("bookTitle", call.argument<String>("bookTitle") ?: "Thiên Thư")
                         putExtra("chapterTitle", call.argument<String>("chapterTitle") ?: "")
                         putExtra("voiceName", call.argument<String>("voiceName") ?: "Thục Đoan")
                         putExtra("isPlaying", call.argument<Boolean>("isPlaying") ?: false)

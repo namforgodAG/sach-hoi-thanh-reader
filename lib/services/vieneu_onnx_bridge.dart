@@ -55,6 +55,9 @@ class VieNeuOnnxBridge {
   static Future<bool> playBase64Wav(String base64Wav) =>
       impl.playBase64Wav(base64Wav);
 
+  static Future<void> preloadBase64Wav(String base64Wav) =>
+      impl.preloadBase64Wav(base64Wav);
+
   static void stopPlayback() => impl.stopPlayback();
 
   static void setMediaActionListener(void Function(String action) onAction) =>
@@ -70,4 +73,29 @@ class VieNeuOnnxBridge {
 
   static Future<bool> writeLargeString(String key, String value) =>
       impl.writeLargeString(key, value);
+
+  static Future<bool> deleteLargeString(String key) =>
+      impl.deleteLargeString(key);
+
+  static Future<String?> saveOfflineBookFile({
+    required String bookId,
+    required String fileName,
+    required Uint8List bytes,
+  }) =>
+      impl.saveOfflineBookFile(
+        bookId: bookId,
+        fileName: fileName,
+        bytes: bytes,
+      );
+
+  static Future<void> deleteOfflineBookFile(String? localPath) =>
+      impl.deleteOfflineBookFile(localPath);
+
+  static Future<String?> exportTextFile({
+    required String fileName,
+    required String content,
+  }) =>
+      impl.exportTextFile(fileName: fileName, content: content);
+
+  static Future<String?> pickJsonBackupFile() => impl.pickJsonBackupFile();
 }

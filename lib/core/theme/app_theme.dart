@@ -205,7 +205,10 @@ class ReadingPalette {
   }
 }
 
-/// Các họ font chữ an toàn dấu tiếng Việt, tương đương Apple Books (Serif / Sans / Classic).
+/// Các họ font chữ đọc sách tiếng Việt chuẩn mực nhúng sẵn 100% offline trong ứng dụng:
+/// - Literata: chuẩn sách in Google Play Books, cực rõ dấu tiếng Việt
+/// - Lora: văn học trang nhã, ấm áp
+/// - Be Vietnam Pro: thiết kế riêng cho tiếng Việt, rõ nét cho cả người lớn tuổi
 enum ReaderFontFamily {
   serifClassic,
   sansClean,
@@ -217,11 +220,11 @@ extension ReaderFontFamilyX on ReaderFontFamily {
   String get label {
     switch (this) {
       case ReaderFontFamily.serifClassic:
-        return 'Cổ điển (Serif)';
-      case ReaderFontFamily.sansClean:
-        return 'Hiện đại (Sans)';
+        return 'Literata (Sách in)';
       case ReaderFontFamily.bookLiterary:
-        return 'Văn học (Georgia)';
+        return 'Lora (Văn học)';
+      case ReaderFontFamily.sansClean:
+        return 'Be Vietnam (Hiện đại)';
       case ReaderFontFamily.readableElderly:
         return 'Rõ nét (Cỡ lớn)';
     }
@@ -230,13 +233,12 @@ extension ReaderFontFamilyX on ReaderFontFamily {
   String? get fontFamilyName {
     switch (this) {
       case ReaderFontFamily.serifClassic:
-        return 'serif';
-      case ReaderFontFamily.sansClean:
-        return 'sans-serif';
+        return 'Literata';
       case ReaderFontFamily.bookLiterary:
-        return 'Georgia';
+        return 'Lora';
+      case ReaderFontFamily.sansClean:
       case ReaderFontFamily.readableElderly:
-        return 'Roboto';
+        return 'BeVietnamPro';
     }
   }
 
@@ -245,18 +247,19 @@ extension ReaderFontFamilyX on ReaderFontFamily {
       case ReaderFontFamily.serifClassic:
       case ReaderFontFamily.bookLiterary:
         return const [
+          'Lora',
+          'Literata',
           'Noto Serif',
-          'Times New Roman',
-          'DejaVu Serif',
+          'Georgia',
           'serif',
         ];
       case ReaderFontFamily.sansClean:
       case ReaderFontFamily.readableElderly:
         return const [
+          'BeVietnamPro',
           'SF Pro Text',
           'Noto Sans',
           'Roboto',
-          'Helvetica Neue',
           'sans-serif',
         ];
     }
@@ -284,6 +287,7 @@ class AppTheme {
 
     return ThemeData(
       useMaterial3: true,
+      fontFamily: 'BeVietnamPro',
       brightness: palette.brightness,
       colorScheme: colorScheme,
       scaffoldBackgroundColor: palette.background,
@@ -295,30 +299,35 @@ class AppTheme {
         elevation: 0,
         scrolledUnderElevation: 0.5,
         centerTitle: false,
+        toolbarHeight: 64,
         titleTextStyle: TextStyle(
           color: palette.textPrimary,
-          fontSize: 20,
+          fontSize: 23,
           fontWeight: FontWeight.w700,
           letterSpacing: -0.3,
+        ),
+        iconTheme: IconThemeData(
+          color: palette.textPrimary,
+          size: 25,
         ),
       ),
       cardTheme: CardThemeData(
         color: palette.elevatedSurface,
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(18),
           side: BorderSide(color: palette.divider, width: 0.8),
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        height: 54,
+        height: 68,
         backgroundColor: palette.surface,
         indicatorColor: palette.accentSoft,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return TextStyle(
-            fontSize: 10.5,
+            fontSize: 13.5,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
             color: selected ? palette.accent : palette.textSecondary,
           );
@@ -326,37 +335,143 @@ class AppTheme {
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return IconThemeData(
-            size: 20,
+            size: 25,
             color: selected ? palette.accent : palette.textSecondary,
           );
         }),
       ),
+      tabBarTheme: TabBarThemeData(
+        labelColor: palette.accent,
+        unselectedLabelColor: palette.textSecondary,
+        indicatorColor: palette.accent,
+        labelStyle: const TextStyle(
+          fontSize: 15.5,
+          fontWeight: FontWeight.w700,
+        ),
+        unselectedLabelStyle: const TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(48, 46),
+          textStyle: const TextStyle(
+            fontSize: 15.5,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(48, 46),
+          textStyle: const TextStyle(
+            fontSize: 15.5,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          minimumSize: const Size(48, 44),
+          textStyle: const TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+      chipTheme: ChipThemeData(
+        labelStyle: TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+          color: palette.textPrimary,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        labelStyle: TextStyle(fontSize: 15.5, color: palette.textSecondary),
+        hintStyle: TextStyle(fontSize: 15.5, color: palette.textSecondary),
+      ),
+      listTileTheme: ListTileThemeData(
+        titleTextStyle: TextStyle(
+          fontSize: 16.5,
+          fontWeight: FontWeight.w600,
+          color: palette.textPrimary,
+        ),
+        subtitleTextStyle: TextStyle(
+          fontSize: 14,
+          color: palette.textSecondary,
+          height: 1.4,
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: palette.elevatedSurface,
+        titleTextStyle: TextStyle(
+          fontSize: 20,
+          fontWeight: FontWeight.w700,
+          color: palette.textPrimary,
+        ),
+        contentTextStyle: TextStyle(
+          fontSize: 16,
+          color: palette.textSecondary,
+          height: 1.45,
+        ),
+      ),
+      snackBarTheme: const SnackBarThemeData(
+        contentTextStyle: TextStyle(fontSize: 15, height: 1.35),
+      ),
       textTheme: TextTheme(
         headlineMedium: TextStyle(
           color: palette.textPrimary,
-          fontSize: 26,
+          fontSize: 28,
           fontWeight: FontWeight.w700,
           letterSpacing: -0.5,
         ),
+        headlineSmall: TextStyle(
+          color: palette.textPrimary,
+          fontSize: 24,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.3,
+        ),
         titleLarge: TextStyle(
           color: palette.textPrimary,
-          fontSize: 20,
+          fontSize: 22,
           fontWeight: FontWeight.w700,
         ),
         titleMedium: TextStyle(
+          color: palette.textPrimary,
+          fontSize: 18,
+          fontWeight: FontWeight.w600,
+        ),
+        titleSmall: TextStyle(
           color: palette.textPrimary,
           fontSize: 16,
           fontWeight: FontWeight.w600,
         ),
         bodyLarge: TextStyle(
           color: palette.textPrimary,
-          fontSize: 16,
-          height: 1.5,
+          fontSize: 17.5,
+          height: 1.52,
         ),
         bodyMedium: TextStyle(
           color: palette.textSecondary,
-          fontSize: 14,
-          height: 1.45,
+          fontSize: 15.5,
+          height: 1.48,
+        ),
+        bodySmall: TextStyle(
+          color: palette.textSecondary,
+          fontSize: 13.5,
+          height: 1.42,
+        ),
+        labelLarge: TextStyle(
+          color: palette.textPrimary,
+          fontSize: 15.5,
+          fontWeight: FontWeight.w600,
+        ),
+        labelMedium: TextStyle(
+          color: palette.textSecondary,
+          fontSize: 13.5,
+          fontWeight: FontWeight.w600,
         ),
       ),
     );

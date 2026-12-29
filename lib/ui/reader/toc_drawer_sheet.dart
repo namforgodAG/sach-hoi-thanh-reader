@@ -65,14 +65,14 @@ class TocDrawerSheet extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontWeight: FontWeight.w700,
-                              fontSize: 16,
+                              fontSize: 19,
                               color: palette.textPrimary,
                             ),
                           ),
                           Text(
                             book.author,
                             style: TextStyle(
-                              fontSize: 12,
+                              fontSize: 14.5,
                               color: palette.textSecondary,
                             ),
                           ),
@@ -81,7 +81,11 @@ class TocDrawerSheet extends StatelessWidget {
                     ),
                     IconButton(
                       onPressed: () => Navigator.pop(context),
-                      icon: Icon(Icons.close_rounded, color: palette.textSecondary),
+                      icon: Icon(
+                        Icons.close_rounded,
+                        size: 26,
+                        color: palette.textSecondary,
+                      ),
                     ),
                   ],
                 ),

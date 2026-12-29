@@ -54,7 +54,7 @@ class AppleAaSheet extends StatelessWidget {
                   Text(
                     'Chủ đề & Cài đặt chữ (Aa)',
                     style: TextStyle(
-                      fontSize: 18,
+                      fontSize: 20,
                       fontWeight: FontWeight.w700,
                       color: palette.textPrimary,
                     ),
@@ -63,7 +63,11 @@ class AppleAaSheet extends StatelessWidget {
                   IconButton(
                     tooltip: 'Đóng Aa',
                     onPressed: () => Navigator.pop(context),
-                    icon: Icon(Icons.close_rounded, color: palette.textSecondary),
+                    icon: Icon(
+                      Icons.close_rounded,
+                      size: 26,
+                      color: palette.textSecondary,
+                    ),
                   ),
                 ],
               ),
@@ -71,7 +75,7 @@ class AppleAaSheet extends StatelessWidget {
 
               // 1. Apple Books Theme Preset Cards
               SizedBox(
-                height: 92,
+                height: 98,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   itemCount: ReadingThemePreset.values.length,
@@ -84,7 +88,7 @@ class AppleAaSheet extends StatelessWidget {
                       onTap: () => onChanged(settings.copyWith(themePreset: preset)),
                       borderRadius: BorderRadius.circular(14),
                       child: Container(
-                        width: 92,
+                        width: 98,
                         padding: const EdgeInsets.symmetric(
                           horizontal: 8,
                           vertical: 8,
@@ -105,19 +109,19 @@ class AppleAaSheet extends StatelessWidget {
                               'Aa',
                               style: TextStyle(
                                 color: p.textPrimary,
-                                fontSize: 19,
+                                fontSize: 22,
                                 fontWeight: FontWeight.w700,
                                 height: 1.1,
                               ),
                             ),
-                            const SizedBox(height: 4),
+                            const SizedBox(height: 5),
                             Text(
                               preset.label,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 color: p.textSecondary,
-                                fontSize: 12,
+                                fontSize: 13.5,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
@@ -146,7 +150,7 @@ class AppleAaSheet extends StatelessWidget {
                               )
                           : null,
                       style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(48, 48),
+                        minimumSize: const Size(48, 50),
                         side: BorderSide(color: palette.divider),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
@@ -155,7 +159,7 @@ class AppleAaSheet extends StatelessWidget {
                       child: Text(
                         'A−',
                         style: TextStyle(
-                          fontSize: 16,
+                          fontSize: 18,
                           fontWeight: FontWeight.w700,
                           color: palette.textPrimary,
                         ),
@@ -168,7 +172,7 @@ class AppleAaSheet extends StatelessWidget {
                       '${settings.fontSize.round()} pt',
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
-                        fontSize: 15,
+                        fontSize: 17,
                         color: palette.textPrimary,
                       ),
                     ),
@@ -186,7 +190,7 @@ class AppleAaSheet extends StatelessWidget {
                               )
                           : null,
                       style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(48, 48),
+                        minimumSize: const Size(48, 50),
                         side: BorderSide(color: palette.divider),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
@@ -195,7 +199,7 @@ class AppleAaSheet extends StatelessWidget {
                       child: Text(
                         'A+',
                         style: TextStyle(
-                          fontSize: 20,
+                          fontSize: 22,
                           fontWeight: FontWeight.w700,
                           color: palette.textPrimary,
                         ),
@@ -210,7 +214,7 @@ class AppleAaSheet extends StatelessWidget {
               Text(
                 'Phông chữ tiếng Việt',
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: 15,
                   fontWeight: FontWeight.w700,
                   color: palette.textSecondary,
                 ),
@@ -227,6 +231,7 @@ class AppleAaSheet extends StatelessWidget {
                     onSelected: (_) => onChanged(settings.copyWith(fontFamily: f)),
                     selectedColor: palette.accentSoft,
                     labelStyle: TextStyle(
+                      fontSize: 14.5,
                       color: selected ? palette.accent : palette.textPrimary,
                       fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                     ),
@@ -241,7 +246,7 @@ class AppleAaSheet extends StatelessWidget {
                   Text(
                     'Giãn dòng (${settings.lineHeight.toStringAsFixed(2)})',
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: 15,
                       fontWeight: FontWeight.w700,
                       color: palette.textSecondary,
                     ),
@@ -280,7 +285,7 @@ class AppleAaSheet extends StatelessWidget {
               Text(
                 'Kiểu chuyển trang',
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: 15,
                   fontWeight: FontWeight.w700,
                   color: palette.textSecondary,
                 ),
@@ -307,19 +312,40 @@ class AppleAaSheet extends StatelessWidget {
                 title: Text(
                   '2 trang song song khi xoay ngang (iPad)',
                   style: TextStyle(
-                    fontSize: 14,
+                    fontSize: 15.5,
                     fontWeight: FontWeight.w600,
                     color: palette.textPrimary,
                   ),
                 ),
                 subtitle: Text(
                   'Tự mở 2 trang có rãnh gáy sách khi màn hình rộng ≥ 768dp',
-                  style: TextStyle(fontSize: 12, color: palette.textSecondary),
+                  style: TextStyle(fontSize: 13.5, color: palette.textSecondary),
                 ),
                 value: settings.twoPageSpreadOnWide,
                 activeThumbColor: palette.accent,
                 onChanged: (v) =>
                     onChanged(settings.copyWith(twoPageSpreadOnWide: v)),
+              ),
+
+              // 7. Distraction-free Quiet Reading Mode
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  'Chế độ Tĩnh lặng tuyệt đối',
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w600,
+                    color: palette.textPrimary,
+                  ),
+                ),
+                subtitle: Text(
+                  'Ẩn thanh tiêu đề và số trang để trang sách thuần khiết như giấy in',
+                  style: TextStyle(fontSize: 13.5, color: palette.textSecondary),
+                ),
+                value: settings.quietReadingMode,
+                activeThumbColor: palette.accent,
+                onChanged: (v) =>
+                    onChanged(settings.copyWith(quietReadingMode: v)),
               ),
             ],
           ),

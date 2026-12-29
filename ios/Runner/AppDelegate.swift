@@ -61,7 +61,7 @@ import UIKit
     configureAudioSession()
     UIApplication.shared.beginReceivingRemoteControlEvents()
 
-    let bookTitle = args["bookTitle"] as? String ?? "Sách Hội Thánh"
+    let bookTitle = args["bookTitle"] as? String ?? "Thiên Thư"
     let chapterTitle = args["chapterTitle"] as? String ?? ""
     let voiceName = args["voiceName"] as? String ?? "VieNeu ONNX"
     let isPlaying = args["isPlaying"] as? Bool ?? false
@@ -72,7 +72,7 @@ import UIKit
     var info: [String: Any] = [
       MPMediaItemPropertyTitle: bookTitle,
       MPMediaItemPropertyArtist: "\(chapterTitle) • \(voiceName)",
-      MPMediaItemPropertyAlbumTitle: "Sách Hội Thánh",
+      MPMediaItemPropertyAlbumTitle: "Thiên Thư",
       MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? speed : 0.0,
       MPMediaItemPropertyPlaybackDuration: Double(totalSentences * 6),
       MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(sentenceIndex * 6),

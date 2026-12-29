@@ -234,8 +234,8 @@ class AudioSettings {
     this.dialogueVoiceId = 'vieneu_onnx_adam',
     this.defaultSpeed = AppConstants.defaultAudioSpeed,
     this.perBookSpeeds = const {},
-    this.sentencePauseMs = 260,
-    this.paragraphPauseMs = 550,
+    this.sentencePauseMs = 90,
+    this.paragraphPauseMs = 240,
     this.ambientSound = AmbientSoundType.none,
     this.ambientVolume = 0.28,
     this.chapterTransitionChime = true,
@@ -318,8 +318,8 @@ class AudioSettings {
       perBookSpeeds: rawSpeeds.map(
         (k, v) => MapEntry(k, (v as num).toDouble()),
       ),
-      sentencePauseMs: json['sentencePauseMs'] as int? ?? 260,
-      paragraphPauseMs: json['paragraphPauseMs'] as int? ?? 550,
+      sentencePauseMs: json['sentencePauseMs'] as int? ?? 90,
+      paragraphPauseMs: json['paragraphPauseMs'] as int? ?? 240,
       ambientSound: AmbientSoundType.values.firstWhere(
         (e) => e.name == json['ambientSound'],
         orElse: () => AmbientSoundType.none,

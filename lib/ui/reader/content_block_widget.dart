@@ -3,6 +3,7 @@ import 'package:church_reading_app/core/utils/text_utils.dart';
 import 'package:church_reading_app/models/annotation.dart';
 import 'package:church_reading_app/models/book.dart';
 import 'package:church_reading_app/models/reader_settings.dart';
+import 'package:church_reading_app/services/offline_bible_service.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -11,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 /// - Blockquote, Khung Kinh Thánh (scriptureBox), Thơ, Tham khảo chọn lọc học thuật
 /// - Hình ảnh PNG hiển thị trực tiếp KHÔNG khung/viền, KHÔNG tên file, nền đồng nhất Sáng/Sepia/Tối
 /// - Số chú thích 1, 2, 3 (từ `<a href="#...">`, `<sup>`, `[1]`, `¹²³`) nhô nhẹ sát chữ, chạm là mở popup đầy đủ nội dung
+/// - Tự động nhận diện địa chỉ Kinh Thánh tiếng Việt — chạm vào mở ngay câu Kinh Thánh 100% offline
 /// - Tô sáng câu & từ theo thời gian thực khi nghe Audio LaziBook
 class ContentBlockWidget extends StatelessWidget {
   const ContentBlockWidget({
@@ -28,6 +30,7 @@ class ContentBlockWidget extends StatelessWidget {
     required this.onFootnoteTap,
     required this.onBlockActionTap,
     required this.onListenFromBlock,
+    this.onScriptureTap,
     this.startChar = 0,
     this.endChar,
     this.isContinuation = false,
@@ -47,6 +50,7 @@ class ContentBlockWidget extends StatelessWidget {
   final void Function(BookFootnote footnote) onFootnoteTap;
   final void Function(ContentBlock block, int blockIndex) onBlockActionTap;
   final void Function(int blockIndex, int sentenceIndex) onListenFromBlock;
+  final void Function(BibleReferenceMatch ref)? onScriptureTap;
   final int startChar;
   final int? endChar;
   final bool isContinuation;
@@ -201,13 +205,40 @@ class ContentBlockWidget extends StatelessWidget {
                     const SizedBox(height: 10),
                     Align(
                       alignment: Alignment.centerRight,
-                      child: Text(
-                        '— ${block.reference!}',
-                        style: _baseTextStyle(
-                          sizeDelta: -2.5,
-                          weight: FontWeight.w700,
-                          color: palette.accent,
-                        ),
+                      child: Builder(
+                        builder: (_) {
+                          final refText = block.reference!;
+                          final refs = OfflineBibleService.findReferences(refText);
+                          final tappable =
+                              refs.isNotEmpty && onScriptureTap != null;
+                          final label = Text(
+                            '— $refText',
+                            style: _baseTextStyle(
+                              sizeDelta: -2.5,
+                              weight: FontWeight.w700,
+                              color: palette.accent,
+                            ).copyWith(
+                              decoration: tappable
+                                  ? TextDecoration.underline
+                                  : TextDecoration.none,
+                              decorationStyle: TextDecorationStyle.dotted,
+                              decorationColor:
+                                  palette.accent.withValues(alpha: 0.65),
+                            ),
+                          );
+                          if (!tappable) return label;
+                          return InkWell(
+                            onTap: () => onScriptureTap!(refs.first),
+                            borderRadius: BorderRadius.circular(8),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 2,
+                              ),
+                              child: label,
+                            ),
+                          );
+                        },
                       ),
                     ),
                   ],
@@ -428,6 +459,65 @@ class ContentBlockWidget extends StatelessWidget {
     );
   }
 
+  void _appendPlainOrScriptureSpans({
+    required String text,
+    required TextStyle baseStyle,
+    required TextStyle? spanStyle,
+    required List<InlineSpan> out,
+    GestureRecognizer? recognizer,
+  }) {
+    if (text.isEmpty) return;
+    if (onScriptureTap == null || !text.contains(':')) {
+      out.add(TextSpan(text: text, style: spanStyle, recognizer: recognizer));
+      return;
+    }
+
+    final refs = OfflineBibleService.findReferences(text);
+    if (refs.isEmpty) {
+      out.add(TextSpan(text: text, style: spanStyle, recognizer: recognizer));
+      return;
+    }
+
+    final linkStyle = (spanStyle ?? baseStyle).copyWith(
+      color: palette.accent,
+      fontWeight: FontWeight.w600,
+      decoration: TextDecoration.underline,
+      decorationStyle: TextDecorationStyle.dotted,
+      decorationColor: palette.accent.withValues(alpha: 0.65),
+    );
+
+    var cursor = 0;
+    for (final ref in refs) {
+      if (ref.start > cursor) {
+        out.add(
+          TextSpan(
+            text: text.substring(cursor, ref.start),
+            style: spanStyle,
+            recognizer: recognizer,
+          ),
+        );
+      }
+      out.add(
+        TextSpan(
+          text: text.substring(ref.start, ref.end),
+          style: linkStyle,
+          recognizer: TapGestureRecognizer()
+            ..onTap = () => onScriptureTap!(ref),
+        ),
+      );
+      cursor = ref.end;
+    }
+    if (cursor < text.length) {
+      out.add(
+        TextSpan(
+          text: text.substring(cursor),
+          style: spanStyle,
+          recognizer: recognizer,
+        ),
+      );
+    }
+  }
+
   void _appendTextWithInlineFootnotes({
     required String text,
     required TextStyle baseStyle,
@@ -437,7 +527,13 @@ class ContentBlockWidget extends StatelessWidget {
   }) {
     if (text.isEmpty) return;
     if (footnotes.isEmpty || !_inlineFootnoteMarkerRe.hasMatch(text)) {
-      out.add(TextSpan(text: text, style: spanStyle, recognizer: recognizer));
+      _appendPlainOrScriptureSpans(
+        text: text,
+        baseStyle: baseStyle,
+        spanStyle: spanStyle,
+        out: out,
+        recognizer: recognizer,
+      );
       return;
     }
 
@@ -450,24 +546,24 @@ class ContentBlockWidget extends StatelessWidget {
       if (fn == null) continue;
 
       if (m.start > cursor) {
-        out.add(
-          TextSpan(
-            text: text.substring(cursor, m.start),
-            style: spanStyle,
-            recognizer: recognizer,
-          ),
+        _appendPlainOrScriptureSpans(
+          text: text.substring(cursor, m.start),
+          baseStyle: baseStyle,
+          spanStyle: spanStyle,
+          out: out,
+          recognizer: recognizer,
         );
       }
       out.add(_buildFootnoteSpan(digits, fn, baseStyle));
       cursor = m.end;
     }
     if (cursor < text.length) {
-      out.add(
-        TextSpan(
-          text: text.substring(cursor),
-          style: spanStyle,
-          recognizer: recognizer,
-        ),
+      _appendPlainOrScriptureSpans(
+        text: text.substring(cursor),
+        baseStyle: baseStyle,
+        spanStyle: spanStyle,
+        out: out,
+        recognizer: recognizer,
       );
     }
   }

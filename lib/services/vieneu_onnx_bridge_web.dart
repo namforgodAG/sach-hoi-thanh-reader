@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:js_interop';
+import 'dart:typed_data';
 
 import 'package:church_reading_app/services/vieneu_onnx_bridge.dart';
 
@@ -22,11 +23,15 @@ extension type _JsVieNeuOnnx._(JSObject _) implements JSObject {
     double speed,
   );
   external JSPromise<JSBoolean> playBase64Wav(String base64Wav);
+  external void preloadBase64Wav(String base64Wav);
   external void stopPlayback();
   external void updateMediaSession(String jsonStr);
   external JSPromise<JSString> pickBookFileWeb();
   external JSPromise<JSString> idbGet(String key);
   external JSPromise<JSBoolean> idbSet(String key, String val);
+  external JSPromise<JSBoolean> idbDelete(String key);
+  external JSBoolean downloadTextFileWeb(String fileName, String content);
+  external JSPromise<JSString> pickTextFileWeb();
 }
 
 VieNeuOnnxProgress _parseStatus(String raw) {
@@ -94,6 +99,12 @@ Future<bool> playBase64Wav(String base64Wav) async {
   return res.toDart;
 }
 
+Future<void> preloadBase64Wav(String base64Wav) async {
+  final bridge = _jsBridge;
+  if (bridge == null || base64Wav.isEmpty) return;
+  bridge.preloadBase64Wav(base64Wav);
+}
+
 void stopPlayback() {
   _jsBridge?.stopPlayback();
 }
@@ -133,4 +144,38 @@ Future<bool> writeLargeString(String key, String value) async {
   final bridge = _jsBridge;
   if (bridge == null) return false;
   return (await bridge.idbSet(key, value).toDart).toDart;
+}
+
+Future<bool> deleteLargeString(String key) async {
+  final bridge = _jsBridge;
+  if (bridge == null) return false;
+  return (await bridge.idbDelete(key).toDart).toDart;
+}
+
+Future<String?> saveOfflineBookFile({
+  required String bookId,
+  required String fileName,
+  required Uint8List bytes,
+}) async {
+  // Trên trình duyệt Web, sách đã được lưu tách từng cuốn trong IndexedDB
+  return null;
+}
+
+Future<void> deleteOfflineBookFile(String? localPath) async {}
+
+Future<String?> exportTextFile({
+  required String fileName,
+  required String content,
+}) async {
+  final bridge = _jsBridge;
+  if (bridge == null) return null;
+  final ok = bridge.downloadTextFileWeb(fileName, content).toDart;
+  return ok ? fileName : null;
+}
+
+Future<String?> pickJsonBackupFile() async {
+  final bridge = _jsBridge;
+  if (bridge == null) return null;
+  final text = (await bridge.pickTextFileWeb().toDart).toDart;
+  return text.isEmpty ? null : text;
 }

@@ -92,7 +92,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                         child: Text(
                           group.name,
                           style: TextStyle(
-                            fontSize: 16,
+                            fontSize: 18.5,
                             fontWeight: FontWeight.w700,
                             color: palette.textPrimary,
                           ),
@@ -114,7 +114,11 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   ),
                   Text(
                     group.description,
-                    style: TextStyle(color: palette.textSecondary, height: 1.4),
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      color: palette.textSecondary,
+                      height: 1.45,
+                    ),
                   ),
                   const SizedBox(height: 10),
                   Wrap(
@@ -122,11 +126,11 @@ class _CommunityScreenState extends State<CommunityScreen> {
                     runSpacing: 6,
                     children: [
                       Chip(
-                        avatar: const Icon(Icons.schedule_rounded, size: 16),
+                        avatar: const Icon(Icons.schedule_rounded, size: 18),
                         label: Text(group.meetingSchedule),
                       ),
                       Chip(
-                        avatar: const Icon(Icons.menu_book_rounded, size: 16),
+                        avatar: const Icon(Icons.menu_book_rounded, size: 18),
                         label: Text(group.currentBookTitle),
                       ),
                     ],
@@ -136,22 +140,23 @@ class _CommunityScreenState extends State<CommunityScreen> {
                     'Vai trò & Thành viên (${group.members.length})',
                     style: TextStyle(
                       fontWeight: FontWeight.w700,
-                      fontSize: 13,
+                      fontSize: 15,
                       color: palette.accent,
                     ),
                   ),
                   const SizedBox(height: 6),
                   ...group.members.map(
                     (m) => Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
+                      padding: const EdgeInsets.only(bottom: 5),
                       child: Row(
                         children: [
                           Icon(Icons.person_outline_rounded,
-                              size: 16, color: palette.textSecondary),
+                              size: 18, color: palette.textSecondary),
                           const SizedBox(width: 6),
                           Text(
                             m.memberName,
                             style: TextStyle(
+                              fontSize: 15.5,
                               fontWeight: FontWeight.w600,
                               color: palette.textPrimary,
                             ),
@@ -159,8 +164,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
                           const SizedBox(width: 8),
                           Container(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 2,
+                              horizontal: 9,
+                              vertical: 3,
                             ),
                             decoration: BoxDecoration(
                               color: palette.accentSoft,
@@ -169,7 +174,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                             child: Text(
                               m.roleName,
                               style: TextStyle(
-                                fontSize: 11,
+                                fontSize: 13,
                                 fontWeight: FontWeight.w600,
                                 color: palette.accent,
                               ),

@@ -367,13 +367,55 @@ class VieNeuOnnxEngine {
         return out
     }
 
-    private fun writeWav24k(samples: FloatArray, outFile: File) {
-        val fade = min(120, samples.size / 4)
-        for (i in 0 until fade) {
-            val w = i.toFloat() / fade
+    private fun trimSilenceSamples(samples: FloatArray): FloatArray {
+        if (samples.size <= 1600) return samples
+        val threshold = 0.0075f
+        val win = 48 // 2ms window để tránh cắt mất phụ âm nhẹ đầu/cuối từ
+        var start = 0
+        while (start + win < samples.size) {
+            var peak = 0f
+            for (k in 0 until win) {
+                val a = kotlin.math.abs(samples[start + k])
+                if (a > peak) peak = a
+            }
+            if (peak >= threshold) break
+            start += win
+        }
+
+        var end = samples.size
+        while (end - win > start) {
+            var peak = 0f
+            for (k in 1..win) {
+                val a = kotlin.math.abs(samples[end - k])
+                if (a > peak) peak = a
+            }
+            if (peak >= threshold) break
+            end -= win
+        }
+
+        // Giữ lại khoảng thở siêu ngắn tự nhiên (~22ms đầu, ~42ms cuối) để nối câu mềm mượt
+        val keepLead = 528
+        val keepTrail = 1008
+        val trimmedStart = max(0, start - keepLead)
+        val trimmedEnd = min(samples.size, end + keepTrail)
+        if (trimmedEnd <= trimmedStart + 240) return samples
+        return samples.copyOfRange(trimmedStart, trimmedEnd)
+    }
+
+    private fun writeWav24k(rawSamples: FloatArray, outFile: File) {
+        val samples = trimSilenceSamples(rawSamples)
+        // Fade-in 10ms & fade-out 14ms theo đường cong cosine (Hann) tránh tiếng "tách" giữa các câu
+        val fadeIn = min(240, samples.size / 4)
+        for (i in 0 until fadeIn) {
+            val w = 0.5f * (1f - cos(Math.PI * i / fadeIn).toFloat())
             samples[i] *= w
+        }
+        val fadeOut = min(336, samples.size / 4)
+        for (i in 0 until fadeOut) {
+            val w = 0.5f * (1f - cos(Math.PI * i / fadeOut).toFloat())
             samples[samples.size - 1 - i] *= w
         }
+
         val dataBytes = samples.size * 2
         val header = ByteBuffer.allocate(44 + dataBytes).order(ByteOrder.LITTLE_ENDIAN)
         header.put("RIFF".toByteArray(StandardCharsets.US_ASCII))

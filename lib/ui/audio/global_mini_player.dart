@@ -52,20 +52,20 @@ class GlobalMiniPlayer extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 8, 8, 6),
+                    padding: const EdgeInsets.fromLTRB(12, 10, 10, 8),
                     child: Row(
                       children: [
                         SizedBox(
-                          width: 36,
-                          height: 46,
+                          width: 42,
+                          height: 54,
                           child: BookCoverWidget(
                             book: book,
                             palette: palette,
-                            borderRadius: 6,
+                            borderRadius: 7,
                             elevation: false,
                           ),
                         ),
-                        const SizedBox(width: 10),
+                        const SizedBox(width: 12),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -76,16 +76,17 @@ class GlobalMiniPlayer extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontWeight: FontWeight.w700,
-                                  fontSize: 13,
+                                  fontSize: 15.5,
                                   color: palette.textPrimary,
                                 ),
                               ),
+                              const SizedBox(height: 2),
                               Text(
                                 '$chapterTitle • ${audio.currentSpeakingVoice.name}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  fontSize: 11,
+                                  fontSize: 13.5,
                                   color: palette.textSecondary,
                                 ),
                               ),
@@ -100,7 +101,7 @@ class GlobalMiniPlayer extends StatelessWidget {
                                 ? Icons.pause_circle_filled_rounded
                                 : Icons.play_circle_filled_rounded,
                             color: palette.accent,
-                            size: 32,
+                            size: 38,
                           ),
                         ),
                         IconButton(
@@ -108,7 +109,7 @@ class GlobalMiniPlayer extends StatelessWidget {
                           onPressed: audio.stop,
                           icon: Icon(
                             Icons.close_rounded,
-                            size: 20,
+                            size: 24,
                             color: palette.textSecondary,
                           ),
                         ),

@@ -36,8 +36,6 @@ VieNeuOnnxProgress _lastStatus = const VieNeuOnnxProgress(
 
 bool _nativeEngineLoaded = false;
 Future<bool>? _installFuture;
-AudioPlayer? _onnxAudioPlayer;
-Completer<bool>? _playCompleter;
 
 void _emit(VieNeuOnnxProgress p) {
   _lastStatus = p;
@@ -229,13 +227,78 @@ Future<String> synthesizeBase64Wav({
   return '';
 }
 
+AudioPlayer? _playerA;
+AudioPlayer? _playerB;
+AudioPlayer? _activePlayer;
+AudioPlayer? _preloadedPlayer;
+String? _preloadedKey;
+Completer<bool>? _playCompleter;
+
+AudioPlayer _getPlayerA() => _playerA ??= AudioPlayer(playerId: 'vieneu_onnx_a');
+AudioPlayer _getPlayerB() => _playerB ??= AudioPlayer(playerId: 'vieneu_onnx_b');
+
+AudioPlayer _pickStandbyPlayer() {
+  final a = _getPlayerA();
+  final b = _getPlayerB();
+  return identical(_activePlayer, a) ? b : a;
+}
+
+String _wavFingerprint(String base64Wav) {
+  final len = base64Wav.length;
+  if (len <= 64) return '$len:$base64Wav';
+  return '$len:${base64Wav.substring(0, 32)}:${base64Wav.substring(len - 32)}';
+}
+
+Future<void> preloadBase64Wav(String base64Wav) async {
+  if (base64Wav.isEmpty || Platform.environment.containsKey('FLUTTER_TEST')) {
+    return;
+  }
+  final key = _wavFingerprint(base64Wav);
+  if (_preloadedKey == key && _preloadedPlayer != null) return;
+  try {
+    final standby = _pickStandbyPlayer();
+    final bytes = base64Decode(base64Wav);
+    await standby.setReleaseMode(ReleaseMode.stop);
+    await standby.setSource(BytesSource(bytes, mimeType: 'audio/wav'));
+    _preloadedPlayer = standby;
+    _preloadedKey = key;
+  } catch (_) {
+    _preloadedPlayer = null;
+    _preloadedKey = null;
+  }
+}
+
 Future<bool> playBase64Wav(String base64Wav) async {
   if (base64Wav.isEmpty) return false;
-  stopPlayback();
+
+  // Hoàn tất completer cũ nếu đang còn treo nhưng không hủy buffer đã preload sẵn
+  if (_playCompleter != null && !_playCompleter!.isCompleted) {
+    _playCompleter!.complete(false);
+  }
+  _playCompleter = null;
+
+  final key = _wavFingerprint(base64Wav);
+  final usePreloaded = _preloadedPlayer != null && _preloadedKey == key;
+
   try {
-    final bytes = base64Decode(base64Wav);
-    final player = _onnxAudioPlayer ??= AudioPlayer(playerId: 'vieneu_onnx_native');
-    await player.setReleaseMode(ReleaseMode.stop);
+    final AudioPlayer player;
+    if (usePreloaded) {
+      player = _preloadedPlayer!;
+      _preloadedPlayer = null;
+      _preloadedKey = null;
+    } else {
+      player = _pickStandbyPlayer();
+      await player.setReleaseMode(ReleaseMode.stop);
+    }
+
+    // Dừng nhẹ player cũ nếu khác player sắp phát
+    final prev = _activePlayer;
+    _activePlayer = player;
+    if (prev != null && !identical(prev, player)) {
+      try {
+        await prev.stop();
+      } catch (_) {}
+    }
 
     final completer = Completer<bool>();
     _playCompleter = completer;
@@ -248,7 +311,13 @@ Future<bool> playBase64Wav(String base64Wav) async {
       }
     });
 
-    await player.play(BytesSource(bytes, mimeType: 'audio/wav'));
+    if (usePreloaded) {
+      await player.resume();
+    } else {
+      final bytes = base64Decode(base64Wav);
+      await player.play(BytesSource(bytes, mimeType: 'audio/wav'));
+    }
+
     final result = await completer.future;
     await sub.cancel();
     return result;
@@ -262,8 +331,13 @@ void stopPlayback() {
     _playCompleter!.complete(false);
   }
   _playCompleter = null;
+  _preloadedPlayer = null;
+  _preloadedKey = null;
   try {
-    _onnxAudioPlayer?.stop();
+    _playerA?.stop();
+  } catch (_) {}
+  try {
+    _playerB?.stop();
   } catch (_) {}
 }
 
@@ -281,13 +355,41 @@ Future<PickedBookFile?> pickBookFile() async {
   return PickedBookFile(name: f.name, bytes: bytes, path: f.path);
 }
 
+Future<Directory> _offlineStoreDir() async {
+  final dir = await getApplicationSupportDirectory();
+  final sub = Directory('${dir.path}/offline_store');
+  if (!await sub.exists()) {
+    await sub.create(recursive: true);
+  }
+  return sub;
+}
+
+Future<Directory> _offlineBookFilesDir() async {
+  final dir = await getApplicationSupportDirectory();
+  final sub = Directory('${dir.path}/offline_book_files');
+  if (!await sub.exists()) {
+    await sub.create(recursive: true);
+  }
+  return sub;
+}
+
+String _sanitizeKey(String key) =>
+    key.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+
 Future<String> readLargeString(String key) async {
   if (Platform.environment.containsKey('FLUTTER_TEST')) return '';
   try {
-    final dir = await getApplicationSupportDirectory();
-    final file = File('${dir.path}/$key.json');
+    final safe = _sanitizeKey(key);
+    final store = await _offlineStoreDir();
+    final file = File('${store.path}/$safe.json');
     if (await file.exists()) {
       return await file.readAsString();
+    }
+    // Tương thích ngược với file lưu ở thư mục gốc phiên bản cũ
+    final rootDir = await getApplicationSupportDirectory();
+    final legacy = File('${rootDir.path}/$key.json');
+    if (await legacy.exists()) {
+      return await legacy.readAsString();
     }
   } catch (_) {}
   return '';
@@ -296,11 +398,111 @@ Future<String> readLargeString(String key) async {
 Future<bool> writeLargeString(String key, String value) async {
   if (Platform.environment.containsKey('FLUTTER_TEST')) return false;
   try {
-    final dir = await getApplicationSupportDirectory();
-    final file = File('${dir.path}/$key.json');
-    await file.writeAsString(value);
+    final safe = _sanitizeKey(key);
+    final store = await _offlineStoreDir();
+    final target = File('${store.path}/$safe.json');
+    final tmp = File('${store.path}/$safe.json.tmp');
+    await tmp.writeAsString(value, flush: true);
+    if (await target.exists()) {
+      await target.delete();
+    }
+    await tmp.rename(target.path);
     return true;
   } catch (_) {
     return false;
   }
+}
+
+Future<bool> deleteLargeString(String key) async {
+  if (Platform.environment.containsKey('FLUTTER_TEST')) return false;
+  try {
+    final safe = _sanitizeKey(key);
+    final store = await _offlineStoreDir();
+    final file = File('${store.path}/$safe.json');
+    if (await file.exists()) {
+      await file.delete();
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<String?> saveOfflineBookFile({
+  required String bookId,
+  required String fileName,
+  required Uint8List bytes,
+}) async {
+  if (Platform.environment.containsKey('FLUTTER_TEST') || bytes.isEmpty) {
+    return null;
+  }
+  try {
+    final dir = await _offlineBookFilesDir();
+    final safeName = _sanitizeKey(fileName);
+    final target = File('${dir.path}/${_sanitizeKey(bookId)}_$safeName');
+    final tmp = File('${target.path}.tmp');
+    await tmp.writeAsBytes(bytes, flush: true);
+    if (await target.exists()) {
+      await target.delete();
+    }
+    await tmp.rename(target.path);
+    return target.path;
+  } catch (_) {
+    return null;
+  }
+}
+
+Future<void> deleteOfflineBookFile(String? localPath) async {
+  if (localPath == null ||
+      localPath.isEmpty ||
+      Platform.environment.containsKey('FLUTTER_TEST')) {
+    return;
+  }
+  try {
+    final dir = await _offlineBookFilesDir();
+    final file = File(localPath);
+    // Chỉ xóa an toàn tệp nằm trong thư mục offline riêng của ứng dụng
+    if (file.path.startsWith(dir.path) && await file.exists()) {
+      await file.delete();
+    }
+  } catch (_) {}
+}
+
+Future<String?> exportTextFile({
+  required String fileName,
+  required String content,
+}) async {
+  if (Platform.environment.containsKey('FLUTTER_TEST')) return null;
+  try {
+    Directory baseDir;
+    try {
+      baseDir = await getApplicationDocumentsDirectory();
+    } catch (_) {
+      baseDir = await getApplicationSupportDirectory();
+    }
+    final backupDir = Directory('${baseDir.path}/ThienThu_Backups');
+    if (!await backupDir.exists()) {
+      await backupDir.create(recursive: true);
+    }
+    final safeName = _sanitizeKey(fileName);
+    final target = File('${backupDir.path}/$safeName');
+    final tmp = File('${target.path}.tmp');
+    await tmp.writeAsString(content, flush: true);
+    if (await target.exists()) {
+      await target.delete();
+    }
+    await tmp.rename(target.path);
+    return target.path;
+  } catch (_) {
+    return null;
+  }
+}
+
+Future<String?> pickJsonBackupFile() async {
+  if (Platform.environment.containsKey('FLUTTER_TEST')) return null;
+  final files = await FilePicker.pickFiles(type: FileType.any);
+  if (files.isEmpty) return null;
+  final bytes = await files.first.readAsBytes();
+  if (bytes.isEmpty) return null;
+  return utf8.decode(bytes, allowMalformed: true);
 }

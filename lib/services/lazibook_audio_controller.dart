@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:church_reading_app/core/utils/text_utils.dart';
@@ -18,8 +19,23 @@ enum SleepTimerMode {
   endOfChapter,
 }
 
+class _PreparedAudio {
+  const _PreparedAudio({
+    this.base64Wav,
+    this.wavBytes,
+  });
+
+  final String? base64Wav;
+  final Uint8List? wavBytes;
+
+  bool get hasOnnxWav => base64Wav != null && base64Wav!.isNotEmpty;
+  bool get hasServerWav => wavBytes != null && wavBytes!.isNotEmpty;
+}
+
 /// Bộ điều khiển Audio chuẩn LaziBook tích hợp 100% VieNeu-TTS v3 Nano (.onnx) độc lập thiết bị:
-/// - Giọng miền Nam (Nữ: Ái Hân, Nam: Adam) & Mỹ Duyên, Đức Trí chạy trực tiếp qua ONNX Runtime
+/// - Giọng miền Nam (Nữ: Thục Đoan, Ái Hân; Nam: Adam, Đức Trí) chạy trực tiếp qua ONNX Runtime
+/// - Bộ đệm tổng hợp trước (Lookahead Pre-Synthesis 2 câu) + Double-Buffer Audio giúp chuyển câu & chuyển đoạn liền mạch không đứt quãng
+/// - Hỗ trợ tải sẵn trọn chương âm thanh offline (0% CPU AI khi phát lại, tiết kiệm pin tối đa)
 /// - Tô sáng câu & từ đang đọc theo thời gian thực + Tự động lật trang theo giọng
 /// - Nhấn đúp câu bất kỳ để "Nghe từ đây" + Đổi giọng riêng cho lời thoại trong ngoặc kép
 /// - Trộn âm thanh nền thư giãn (Mưa, Suối, Lửa trại, Đêm tĩnh, Nhạc thiền) + Hẹn giờ ngủ
@@ -48,7 +64,29 @@ class LaziBookAudioController extends ChangeNotifier {
   final bool _enablePlatformPlugins;
 
   FlutterTts? _flutterTts;
-  AudioPlayer? _speechPlayer;
+  AudioPlayer? _speechPlayerA;
+  AudioPlayer? _speechPlayerB;
+  AudioPlayer? _activeSpeechPlayer;
+  AudioPlayer? _preloadedServerPlayer;
+  String? _preloadedServerKey;
+
+  // Bộ đệm vòng siêu nhẹ lưu sẵn âm thanh của 2 câu kế tiếp (kể cả sang đoạn/chương mới)
+  static const int _lookaheadCount = 2;
+  static const int _maxCacheEntries = 8;
+  static const String _offlineChapterIndexKey = 'v1_ch_audio_index';
+  final Map<String, _PreparedAudio> _audioCache = {};
+  final Map<String, Future<_PreparedAudio?>> _inFlightSynth = {};
+  Future<void> _synthChain = Future<void>.value();
+  int _prefetchGeneration = 0;
+
+  // Bộ đệm bền vững theo chương (tải sẵn trọn chương offline để nghe 0% CPU AI)
+  final Set<String> _offlineChapterKeys = {};
+  Map<String, String> _loadedOfflineChapterMap = {};
+  String? _loadedOfflineChapterKey;
+  bool _isDownloadingChapter = false;
+  double _chapterDownloadProgress = 0.0;
+  String? _chapterDownloadStatus;
+  bool _cancelDownloadRequested = false;
 
   AudioSettings _settings = const AudioSettings();
   Book? _book;
@@ -94,6 +132,11 @@ class LaziBookAudioController extends ChangeNotifier {
   SleepTimerMode get sleepTimerMode => _sleepTimerMode;
   int get sleepRemainingSeconds => _sleepRemainingSeconds;
   BackgroundAudioBridge get backgroundBridge => _backgroundBridge;
+  int get cachedLookaheadCount => _audioCache.length;
+  bool get isDownloadingChapter => _isDownloadingChapter;
+  double get chapterDownloadProgress => _chapterDownloadProgress;
+  String? get chapterDownloadStatus => _chapterDownloadStatus;
+  int get cachedOfflineChapterCount => _offlineChapterKeys.length;
 
   SpokenSentence? get currentSentence =>
       (_queueIndex >= 0 && _queueIndex < _chapterQueue.length)
@@ -107,11 +150,40 @@ class LaziBookAudioController extends ChangeNotifier {
   VoiceProfile get dialogueVoice =>
       VoiceProfile.byId(_settings.dialogueVoiceId);
 
-  VoiceProfile get currentSpeakingVoice {
-    final s = currentSentence;
-    if (s != null && s.isDialogue && _settings.enableDialogueVoice) {
+  String _offlineChapterStorageKey(
+    String bookId,
+    int chapterIndex,
+    String voiceId,
+    double speed,
+  ) {
+    final safeBookId = bookId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    final safeVoiceId = voiceId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    final speedTag = speed.toStringAsFixed(2).replaceAll('.', '_');
+    return 'v1_ch_audio_${safeBookId}_${chapterIndex}_${safeVoiceId}_$speedTag';
+  }
+
+  /// Kiểm tra chương hiện tại (theo giọng & tốc độ đang chọn cho cuốn sách) đã tải sẵn offline chưa.
+  bool isChapterCachedOffline(String bookId, int chapterIndex) {
+    final speed = _settings.speedForBook(bookId);
+    final key = _offlineChapterStorageKey(
+      bookId,
+      chapterIndex,
+      primaryVoice.id,
+      speed,
+    );
+    return _offlineChapterKeys.contains(key);
+  }
+
+  VoiceProfile _voiceForSentence(SpokenSentence sentence) {
+    if (sentence.isDialogue && _settings.enableDialogueVoice) {
       return dialogueVoice;
     }
+    return primaryVoice;
+  }
+
+  VoiceProfile get currentSpeakingVoice {
+    final s = currentSentence;
+    if (s != null) return _voiceForSentence(s);
     return primaryVoice;
   }
 
@@ -134,6 +206,7 @@ class LaziBookAudioController extends ChangeNotifier {
 
   Future<void> init() async {
     _settings = await _storage.loadAudioSettings();
+    await _loadOfflineChapterIndex();
     _backgroundBridge.init(
       onRemoteAction: (action) {
         unawaited(handleRemoteAction(action));
@@ -149,6 +222,50 @@ class LaziBookAudioController extends ChangeNotifier {
       await _initTtsPlugin();
     }
     notifyListeners();
+  }
+
+  Future<void> _loadOfflineChapterIndex() async {
+    try {
+      final raw = await VieNeuOnnxBridge.readLargeString(_offlineChapterIndexKey);
+      if (raw.isEmpty) return;
+      final list = jsonDecode(raw) as List<dynamic>;
+      _offlineChapterKeys
+        ..clear()
+        ..addAll(list.whereType<String>());
+    } catch (_) {}
+  }
+
+  Future<void> _persistOfflineChapterIndex() async {
+    try {
+      await VieNeuOnnxBridge.writeLargeString(
+        _offlineChapterIndexKey,
+        jsonEncode(_offlineChapterKeys.toList()),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _ensureOfflineChapterLoaded(String bookId, int chapterIndex) async {
+    final speed = _settings.speedForBook(bookId);
+    final key = _offlineChapterStorageKey(
+      bookId,
+      chapterIndex,
+      primaryVoice.id,
+      speed,
+    );
+    if (_loadedOfflineChapterKey == key) return;
+    _loadedOfflineChapterKey = key;
+    _loadedOfflineChapterMap = {};
+    if (!_offlineChapterKeys.contains(key)) return;
+    try {
+      final raw = await VieNeuOnnxBridge.readLargeString(key);
+      if (raw.isEmpty) return;
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      _loadedOfflineChapterMap = decoded.map(
+        (k, v) => MapEntry(k, v.toString()),
+      );
+    } catch (_) {
+      _loadedOfflineChapterMap = {};
+    }
   }
 
   /// Xử lý nút bấm từ Màn hình khóa, Dynamic Island, Trung tâm điều khiển & tai nghe Bluetooth.
@@ -252,6 +369,9 @@ class LaziBookAudioController extends ChangeNotifier {
     if (_enablePlatformPlugins) {
       VieNeuOnnxBridge.unlockAudio();
     }
+    if (_book?.id != book.id) {
+      _clearSynthesisCache();
+    }
     _book = book;
     _chapterIndex = chapterIndex.clamp(0, book.chapters.length - 1);
     _chapterQueue = buildChapterQueue(book, _chapterIndex);
@@ -260,6 +380,8 @@ class LaziBookAudioController extends ChangeNotifier {
       notifyListeners();
       return;
     }
+
+    await _ensureOfflineChapterLoaded(book.id, _chapterIndex);
 
     var targetIdx = _chapterQueue.indexWhere(
       (s) =>
@@ -315,6 +437,7 @@ class LaziBookAudioController extends ChangeNotifier {
 
   Future<void> stop() async {
     _playbackToken++;
+    _clearSynthesisCache();
     _isPlaying = false;
     _isPaused = false;
     _isSynthesizing = false;
@@ -377,6 +500,7 @@ class LaziBookAudioController extends ChangeNotifier {
     _chapterIndex = newChapterIndex.clamp(0, _book!.chapters.length - 1);
     _chapterQueue = buildChapterQueue(_book!, _chapterIndex);
     _queueIndex = 0;
+    await _ensureOfflineChapterLoaded(_book!.id, _chapterIndex);
     await _restartCurrentIfPlaying();
   }
 
@@ -398,10 +522,215 @@ class LaziBookAudioController extends ChangeNotifier {
     }
   }
 
-  Future<void> _speakCurrentSentence() async {
+  String _cacheKeyFor(SpokenSentence sentence, VoiceProfile voice, double speed) {
+    final bookId = _book?.id ?? '';
+    return '$bookId|${sentence.id}|${voice.id}|${speed.toStringAsFixed(2)}';
+  }
+
+  void _clearSynthesisCache() {
+    _prefetchGeneration++;
+    _audioCache.clear();
+    _inFlightSynth.clear();
+    _preloadedServerPlayer = null;
+    _preloadedServerKey = null;
+  }
+
+  void _evictCacheOverflow() {
+    while (_audioCache.length > _maxCacheEntries) {
+      _audioCache.remove(_audioCache.keys.first);
+    }
+  }
+
+  Future<_PreparedAudio?> _getOrSynthesizeSentence({
+    required SpokenSentence sentence,
+    required VoiceProfile voice,
+    required double speed,
+    required int generation,
+  }) {
+    // Ưu tiên tuyệt đối: nếu chương này đã được tải sẵn offline -> phát ngay 0ms, 0% CPU AI!
+    if (_book != null &&
+        sentence.chapterIndex == _chapterIndex &&
+        voice.id == primaryVoice.id &&
+        (speed - currentSpeed).abs() < 0.01) {
+      final offlineWav = _loadedOfflineChapterMap[sentence.id];
+      if (offlineWav != null && offlineWav.isNotEmpty) {
+        return Future.value(_PreparedAudio(base64Wav: offlineWav));
+      }
+    }
+
+    final key = _cacheKeyFor(sentence, voice, speed);
+    final cached = _audioCache[key];
+    if (cached != null) return Future.value(cached);
+
+    final existing = _inFlightSynth[key];
+    if (existing != null) return existing;
+
+    final completer = Completer<_PreparedAudio?>();
+    _inFlightSynth[key] = completer.future;
+
+    // Xếp tuần tự vào _synthChain để ONNX không tranh chấp tài nguyên,
+    // nhưng luôn chạy song song với luồng phát âm thanh của câu đang đọc!
+    _synthChain = _synthChain.catchError((_) {}).then((_) async {
+      try {
+        if (generation != _prefetchGeneration) {
+          if (!completer.isCompleted) completer.complete(null);
+          return;
+        }
+        final prepared = await _runSynthesisOnce(
+          sentence: sentence,
+          voice: voice,
+          speed: speed,
+        );
+        if (prepared != null && generation == _prefetchGeneration) {
+          _audioCache[key] = prepared;
+          _evictCacheOverflow();
+        }
+        if (!completer.isCompleted) completer.complete(prepared);
+      } catch (_) {
+        if (!completer.isCompleted) completer.complete(null);
+      } finally {
+        _inFlightSynth.remove(key);
+      }
+    });
+
+    return completer.future;
+  }
+
+  Future<_PreparedAudio?> _runSynthesisOnce({
+    required SpokenSentence sentence,
+    required VoiceProfile voice,
+    required double speed,
+  }) async {
+    if (!_enablePlatformPlugins) return null;
+    final spokenText = TextUtils.normalizeForTts(sentence.text);
+    if (spokenText.isEmpty) return null;
+
+    if (voice.engine == VoiceEngineType.onnxOffline) {
+      final b64Wav = await VieNeuOnnxBridge.synthesizeBase64Wav(
+        text: spokenText,
+        voiceKey: voice.onnxVoiceKey ?? 'thuc_doan',
+        speed: speed,
+      );
+      _onnxProgress = VieNeuOnnxBridge.getStatus();
+      if (b64Wav.isNotEmpty) {
+        return _PreparedAudio(base64Wav: b64Wav);
+      }
+      return null;
+    }
+
+    if (voice.engine == VoiceEngineType.vieNeuServer) {
+      final wavBytes = await _vieNeuClient.synthesize(
+        baseUrl: _settings.vieNeuServerUrl,
+        text: spokenText,
+        voiceKey: voice.serverVoiceKey ?? 'minh_triet',
+        speed: speed,
+      );
+      if (wavBytes != null && wavBytes.isNotEmpty) {
+        return _PreparedAudio(wavBytes: wavBytes);
+      }
+      if (voice.onnxVoiceKey != null) {
+        final b64Wav = await VieNeuOnnxBridge.synthesizeBase64Wav(
+          text: spokenText,
+          voiceKey: voice.onnxVoiceKey!,
+          speed: speed,
+        );
+        _onnxProgress = VieNeuOnnxBridge.getStatus();
+        if (b64Wav.isNotEmpty) {
+          return _PreparedAudio(base64Wav: b64Wav);
+        }
+      }
+    }
+
+    return null;
+  }
+
+  /// Tổng hợp trước 2 câu kế tiếp (vượt cả ranh giới đoạn văn & sang câu đầu chương sau)
+  /// ngay trong lúc câu hiện tại đang phát để chuyển câu/đoạn liền mạch 0ms chờ.
+  void _scheduleLookaheadPrefetch(int token) {
+    if (!_enablePlatformPlugins || !_isPlaying || _book == null) return;
+    final generation = _prefetchGeneration;
+    final speed = currentSpeed;
+    final upcoming = <SpokenSentence>[];
+
+    for (var offset = 1; offset <= _lookaheadCount; offset++) {
+      final idx = _queueIndex + offset;
+      if (idx < _chapterQueue.length) {
+        upcoming.add(_chapterQueue[idx]);
+      } else if (offset == 1 && _chapterIndex + 1 < _book!.chapters.length) {
+        // Sắp hết chương -> tổng hợp trước câu mở đầu chương tiếp theo
+        final nextQueue = buildChapterQueue(_book!, _chapterIndex + 1);
+        if (nextQueue.isNotEmpty) {
+          upcoming.add(nextQueue.first);
+        }
+      }
+    }
+
+    for (var i = 0; i < upcoming.length; i++) {
+      final nextItem = upcoming[i];
+      final nextVoice = _voiceForSentence(nextItem);
+      if (nextVoice.engine == VoiceEngineType.deviceOffline) continue;
+      final isImmediateNext = i == 0;
+      unawaited(
+        _getOrSynthesizeSentence(
+          sentence: nextItem,
+          voice: nextVoice,
+          speed: speed,
+          generation: generation,
+        ).then((prepared) {
+          if (prepared == null ||
+              token != _playbackToken ||
+              !_isPlaying ||
+              generation != _prefetchGeneration) {
+            return;
+          }
+          if (isImmediateNext) {
+            if (prepared.hasOnnxWav) {
+              unawaited(VieNeuOnnxBridge.preloadBase64Wav(prepared.base64Wav!));
+            } else if (prepared.hasServerWav) {
+              final nextKey = _cacheKeyFor(nextItem, nextVoice, speed);
+              unawaited(_preloadServerWavBytes(prepared.wavBytes!, nextKey));
+            }
+          }
+        }),
+      );
+    }
+  }
+
+  AudioPlayer _getSpeechPlayerA() =>
+      _speechPlayerA ??= AudioPlayer(playerId: 'lazibook_speech_a');
+
+  AudioPlayer _getSpeechPlayerB() =>
+      _speechPlayerB ??= AudioPlayer(playerId: 'lazibook_speech_b');
+
+  AudioPlayer _pickStandbySpeechPlayer() {
+    final a = _getSpeechPlayerA();
+    final b = _getSpeechPlayerB();
+    return identical(_activeSpeechPlayer, a) ? b : a;
+  }
+
+  Future<void> _preloadServerWavBytes(Uint8List wavBytes, String key) async {
+    if (_preloadedServerKey == key && _preloadedServerPlayer != null) return;
+    try {
+      final standby = _pickStandbySpeechPlayer();
+      await standby.setReleaseMode(ReleaseMode.stop);
+      await standby.setSource(BytesSource(wavBytes, mimeType: 'audio/wav'));
+      _preloadedServerPlayer = standby;
+      _preloadedServerKey = key;
+    } catch (_) {
+      _preloadedServerPlayer = null;
+      _preloadedServerKey = null;
+    }
+  }
+
+  Future<void> _speakCurrentSentence({
+    bool interruptPrevious = true,
+    int desiredLeadPauseMs = 0,
+  }) async {
     final token = ++_playbackToken;
     _wordTicker?.cancel();
-    await _stopRawEngines();
+    if (interruptPrevious) {
+      await _stopRawEngines();
+    }
 
     final sentence = currentSentence;
     if (_book == null || sentence == null) {
@@ -429,85 +758,96 @@ class LaziBookAudioController extends ChangeNotifier {
       return;
     }
 
-    // 1. ƯU TIÊN CAO NHẤT: VieNeu-TTS v3 Nano `.onnx` 100% trên thiết bị (Thục Đoan, Ái Hân, Adam... độc lập thiết bị!)
-    if (voice.engine == VoiceEngineType.onnxOffline && _enablePlatformPlugins) {
-      _isSynthesizing = true;
-      notifyListeners();
-      final b64Wav = await VieNeuOnnxBridge.synthesizeBase64Wav(
-        text: spokenText,
-        voiceKey: voice.onnxVoiceKey ?? 'thuc_doan',
-        speed: speed,
-      );
+    // 1 & 2. VieNeu-TTS ONNX (.onnx) trên thiết bị hoặc VieNeu-TTS Server 48kHz
+    // Có bộ đệm tổng hợp trước (Lookahead) để chuyển câu/đoạn gần như 0ms chờ!
+    if ((voice.engine == VoiceEngineType.onnxOffline ||
+            voice.engine == VoiceEngineType.vieNeuServer) &&
+        _enablePlatformPlugins) {
+      final key = _cacheKeyFor(sentence, voice, speed);
+      final cachedHit = _audioCache.remove(key);
+      final sw = Stopwatch()..start();
+
+      _PreparedAudio? prepared = cachedHit;
+      if (prepared == null) {
+        _isSynthesizing = true;
+        notifyListeners();
+        prepared = await _getOrSynthesizeSentence(
+          sentence: sentence,
+          voice: voice,
+          speed: speed,
+          generation: _prefetchGeneration,
+        );
+        // Xóa khỏi cache vì chuẩn bị phát ngay, giữ RAM nhẹ
+        _audioCache.remove(key);
+      }
+
       if (token != _playbackToken || !_isPlaying) return;
       _isSynthesizing = false;
       _onnxProgress = VieNeuOnnxBridge.getStatus();
 
-      if (b64Wav.isNotEmpty) {
+      if (prepared != null && (prepared.hasOnnxWav || prepared.hasServerWav)) {
+        // Kích hoạt tổng hợp trước 2 câu tiếp theo NGAY TRƯỚC KHI phát câu hiện tại
+        _scheduleLookaheadPrefetch(token);
+
+        // Chỉ nghỉ đúng phần nhịp thở còn lại (nếu đã phải chờ tổng hợp thì phát ngay!)
+        final remainingPause = desiredLeadPauseMs - sw.elapsedMilliseconds;
+        if (remainingPause > 15) {
+          await Future<void>.delayed(Duration(milliseconds: remainingPause));
+          if (token != _playbackToken || !_isPlaying) return;
+        }
+
         _statusBanner = null;
         notifyListeners();
-        _startFallbackWordTicker(sentence.text, speed, token, autoComplete: false);
-        final played = await VieNeuOnnxBridge.playBase64Wav(b64Wav);
-        if (token == _playbackToken && _isPlaying && played) {
-          _onCurrentSentenceCompleted(token);
+
+        if (prepared.hasOnnxWav) {
+          _startFallbackWordTicker(
+            sentence.text,
+            speed,
+            token,
+            autoComplete: false,
+          );
+          final played =
+              await VieNeuOnnxBridge.playBase64Wav(prepared.base64Wav!);
+          if (token == _playbackToken && _isPlaying && played) {
+            _onCurrentSentenceCompleted(token);
+          }
+          return;
         }
-        return;
+
+        if (prepared.hasServerWav) {
+          await _playWavBytesWithWordSync(
+            prepared.wavBytes!,
+            sentence.text,
+            speed,
+            token,
+            cacheKey: key,
+          );
+          return;
+        }
       } else if (_onnxProgress.status == 'error') {
         _statusBanner = _onnxProgress.message;
         notifyListeners();
       }
     }
 
-    // 2. VieNeu-TTS Server 48kHz (nếu người dùng chọn chế độ Server cục bộ)
-    if (voice.engine == VoiceEngineType.vieNeuServer && _enablePlatformPlugins) {
-      _isSynthesizing = true;
-      notifyListeners();
-      final wavBytes = await _vieNeuClient.synthesize(
-        baseUrl: _settings.vieNeuServerUrl,
-        text: spokenText,
-        voiceKey: voice.serverVoiceKey ?? 'minh_triet',
-        speed: speed,
-      );
-      if (token != _playbackToken || !_isPlaying) return;
-      _isSynthesizing = false;
-
-      if (wavBytes != null) {
-        _statusBanner = null;
-        notifyListeners();
-        await _playWavBytesWithWordSync(wavBytes, sentence.text, speed, token);
-        return;
-      } else if (voice.onnxVoiceKey != null) {
-        // Nếu server chưa bật -> tự động dùng VieNeu ONNX trực tiếp trên thiết bị!
-        _isSynthesizing = true;
-        notifyListeners();
-        final b64Wav = await VieNeuOnnxBridge.synthesizeBase64Wav(
-          text: spokenText,
-          voiceKey: voice.onnxVoiceKey!,
-          speed: speed,
-        );
-        if (token != _playbackToken || !_isPlaying) return;
-        _isSynthesizing = false;
-        if (b64Wav.isNotEmpty) {
-          _statusBanner = null;
-          notifyListeners();
-          _startFallbackWordTicker(sentence.text, speed, token, autoComplete: false);
-          final played = await VieNeuOnnxBridge.playBase64Wav(b64Wav);
-          if (token == _playbackToken && _isPlaying && played) {
-            _onCurrentSentenceCompleted(token);
-          }
-          return;
-        }
-      }
-    }
-
     // 3. Giọng dự phòng hệ điều hành (flutter_tts)
     if (_flutterTts != null && _enablePlatformPlugins) {
+      if (desiredLeadPauseMs > 15) {
+        await Future<void>.delayed(Duration(milliseconds: desiredLeadPauseMs));
+        if (token != _playbackToken || !_isPlaying) return;
+      }
       try {
         await _flutterTts!.setLanguage(voice.locale);
         await _flutterTts!.setPitch(voice.pitch);
         await _flutterTts!.setSpeechRate((speed * 0.5).clamp(0.25, 1.0));
         final result = await _flutterTts!.speak(spokenText);
         if (result == 1) {
-          _startFallbackWordTicker(sentence.text, speed, token, autoComplete: false);
+          _startFallbackWordTicker(
+            sentence.text,
+            speed,
+            token,
+            autoComplete: false,
+          );
           return;
         }
       } catch (_) {}
@@ -521,11 +861,30 @@ class LaziBookAudioController extends ChangeNotifier {
     Uint8List wavBytes,
     String sentenceText,
     double speed,
-    int token,
-  ) async {
+    int token, {
+    required String cacheKey,
+  }) async {
     try {
-      final player = _speechPlayer ??= AudioPlayer(playerId: 'lazibook_speech');
-      await player.setReleaseMode(ReleaseMode.stop);
+      final usePreloaded =
+          _preloadedServerPlayer != null && _preloadedServerKey == cacheKey;
+      final AudioPlayer player;
+      if (usePreloaded) {
+        player = _preloadedServerPlayer!;
+        _preloadedServerPlayer = null;
+        _preloadedServerKey = null;
+      } else {
+        player = _pickStandbySpeechPlayer();
+        await player.setReleaseMode(ReleaseMode.stop);
+      }
+
+      final prev = _activeSpeechPlayer;
+      _activeSpeechPlayer = player;
+      if (prev != null && !identical(prev, player)) {
+        try {
+          await prev.stop();
+        } catch (_) {}
+      }
+
       _startFallbackWordTicker(sentenceText, speed, token, autoComplete: false);
 
       StreamSubscription<void>? completeSub;
@@ -536,7 +895,11 @@ class LaziBookAudioController extends ChangeNotifier {
         }
       });
 
-      await player.play(BytesSource(wavBytes, mimeType: 'audio/wav'));
+      if (usePreloaded) {
+        await player.resume();
+      } else {
+        await player.play(BytesSource(wavBytes, mimeType: 'audio/wav'));
+      }
     } catch (_) {
       _simulateSentencePlayback(token);
     }
@@ -601,7 +964,7 @@ class LaziBookAudioController extends ChangeNotifier {
         return;
       }
       await Future<void>.delayed(
-        Duration(milliseconds: _settings.paragraphPauseMs),
+        Duration(milliseconds: _settings.paragraphPauseMs.clamp(80, 1000)),
       );
       if (token != _playbackToken || !_isPlaying) return;
       await nextChapter();
@@ -614,22 +977,29 @@ class LaziBookAudioController extends ChangeNotifier {
     final pauseMs =
         isNewParagraph ? _settings.paragraphPauseMs : _settings.sentencePauseMs;
 
-    await Future<void>.delayed(Duration(milliseconds: pauseMs));
-    if (token != _playbackToken || !_isPlaying) return;
-
     _queueIndex++;
-    await _speakCurrentSentence();
+    // Chuyển câu tự nhiên: KHÔNG gọi _stopRawEngines() cưỡng bức và truyền nhịp nghỉ thích ứng
+    // để nếu câu tiếp theo đã tổng hợp sẵn thì nối liền mạch không bị khựng/đứt quãng!
+    await _speakCurrentSentence(
+      interruptPrevious: false,
+      desiredLeadPauseMs: pauseMs,
+    );
   }
 
   Future<void> _stopRawEngines() async {
     if (_enablePlatformPlugins) {
       VieNeuOnnxBridge.stopPlayback();
     }
+    _preloadedServerPlayer = null;
+    _preloadedServerKey = null;
     try {
       await _flutterTts?.stop();
     } catch (_) {}
     try {
-      await _speechPlayer?.stop();
+      await _speechPlayerA?.stop();
+    } catch (_) {}
+    try {
+      await _speechPlayerB?.stop();
     } catch (_) {}
   }
 
@@ -645,12 +1015,14 @@ class LaziBookAudioController extends ChangeNotifier {
 
   Future<void> setSpeedForActiveBook(double speed) async {
     final clamped = speed.clamp(0.5, 2.0);
+    _clearSynthesisCache();
     if (_book != null) {
       final updatedMap = Map<String, double>.from(_settings.perBookSpeeds)
         ..[_book!.id] = clamped;
       await updateSettings(
         _settings.copyWith(perBookSpeeds: updatedMap, defaultSpeed: clamped),
       );
+      await _ensureOfflineChapterLoaded(_book!.id, _chapterIndex);
     } else {
       await updateSettings(_settings.copyWith(defaultSpeed: clamped));
     }
@@ -660,17 +1032,166 @@ class LaziBookAudioController extends ChangeNotifier {
   }
 
   Future<void> selectPrimaryVoice(String voiceId) async {
+    _clearSynthesisCache();
     await updateSettings(_settings.copyWith(primaryVoiceId: voiceId));
+    if (_book != null) {
+      await _ensureOfflineChapterLoaded(_book!.id, _chapterIndex);
+    }
     if (_isPlaying) {
       await _speakCurrentSentence();
     }
   }
 
+  /// Tải sẵn trọn bộ âm thanh của một chương xuống bộ nhớ ngoại tuyến
+  /// để khi nghe chạy 0% CPU AI, tiết kiệm pin tối đa và mượt tuyệt đối kể cả khi tắt mạng.
+  Future<bool> downloadChapterAudioOffline({
+    required Book book,
+    required int chapterIndex,
+  }) async {
+    if (_isDownloadingChapter) return false;
+    if (chapterIndex < 0 || chapterIndex >= book.chapters.length) return false;
+
+    final voice = primaryVoice;
+    if (voice.engine == VoiceEngineType.deviceOffline) {
+      _statusBanner =
+          'Giọng hệ điều hành đọc trực tiếp không cần tải sẵn. Hãy chọn giọng VieNeu .onnx để lưu trọn chương offline.';
+      notifyListeners();
+      return false;
+    }
+
+    final queue = buildChapterQueue(book, chapterIndex);
+    if (queue.isEmpty) {
+      _statusBanner = 'Chương này chưa có nội dung chữ để chuẩn bị âm thanh.';
+      notifyListeners();
+      return false;
+    }
+
+    final speed = _settings.speedForBook(book.id);
+    final storageKey = _offlineChapterStorageKey(
+      book.id,
+      chapterIndex,
+      voice.id,
+      speed,
+    );
+
+    _isDownloadingChapter = true;
+    _cancelDownloadRequested = false;
+    _chapterDownloadProgress = 0.0;
+    _chapterDownloadStatus =
+        'Đang chuẩn bị 0/${queue.length} câu (${voice.name})...';
+    notifyListeners();
+
+    final rendered = <String, String>{};
+    try {
+      for (var i = 0; i < queue.length; i++) {
+        if (_cancelDownloadRequested) {
+          _isDownloadingChapter = false;
+          _chapterDownloadStatus = 'Đã hủy tải sẵn âm thanh chương này.';
+          notifyListeners();
+          return false;
+        }
+        final sentence = queue[i];
+        final prepared = await _runSynthesisOnce(
+          sentence: sentence,
+          voice: voice,
+          speed: speed,
+        );
+        if (prepared != null) {
+          if (prepared.hasOnnxWav) {
+            rendered[sentence.id] = prepared.base64Wav!;
+          } else if (prepared.hasServerWav) {
+            rendered[sentence.id] = base64Encode(prepared.wavBytes!);
+          }
+        }
+        _chapterDownloadProgress = (i + 1) / queue.length;
+        _chapterDownloadStatus =
+            'Đang lưu sẵn câu ${i + 1}/${queue.length} (${voice.name})...';
+        notifyListeners();
+      }
+
+      if (rendered.isEmpty) {
+        _isDownloadingChapter = false;
+        _chapterDownloadStatus =
+            'Chưa tổng hợp được âm thanh. Hãy kiểm tra gói VieNeu .onnx đã cài sẵn chưa.';
+        notifyListeners();
+        return false;
+      }
+
+      await VieNeuOnnxBridge.writeLargeString(
+        storageKey,
+        jsonEncode(rendered),
+      );
+      _offlineChapterKeys.add(storageKey);
+      await _persistOfflineChapterIndex();
+
+      if (_book?.id == book.id && _chapterIndex == chapterIndex) {
+        _loadedOfflineChapterKey = storageKey;
+        _loadedOfflineChapterMap = rendered;
+      }
+
+      _isDownloadingChapter = false;
+      _chapterDownloadProgress = 1.0;
+      _chapterDownloadStatus =
+          'Đã lưu sẵn trọn chương (${rendered.length} câu) — Nghe offline 0% CPU AI!';
+      _statusBanner = _chapterDownloadStatus;
+      notifyListeners();
+      return true;
+    } catch (_) {
+      _isDownloadingChapter = false;
+      _chapterDownloadStatus = 'Không thể lưu bộ đệm chương lúc này.';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  void cancelChapterDownload() {
+    if (_isDownloadingChapter) {
+      _cancelDownloadRequested = true;
+      notifyListeners();
+    }
+  }
+
+  Future<void> clearChapterAudioOffline({
+    required String bookId,
+    required int chapterIndex,
+  }) async {
+    final speed = _settings.speedForBook(bookId);
+    final key = _offlineChapterStorageKey(
+      bookId,
+      chapterIndex,
+      primaryVoice.id,
+      speed,
+    );
+    await VieNeuOnnxBridge.deleteLargeString(key);
+    _offlineChapterKeys.remove(key);
+    if (_loadedOfflineChapterKey == key) {
+      _loadedOfflineChapterMap = {};
+    }
+    await _persistOfflineChapterIndex();
+    _chapterDownloadStatus = 'Đã xóa bộ đệm âm thanh chương này.';
+    notifyListeners();
+  }
+
+  Future<void> clearAllOfflineChapterAudio() async {
+    final keys = _offlineChapterKeys.toList();
+    for (final k in keys) {
+      await VieNeuOnnxBridge.deleteLargeString(k);
+    }
+    _offlineChapterKeys.clear();
+    _loadedOfflineChapterMap = {};
+    _loadedOfflineChapterKey = null;
+    await _persistOfflineChapterIndex();
+    _chapterDownloadStatus = 'Đã dọn sạch toàn bộ bộ đệm chương âm thanh.';
+    notifyListeners();
+  }
+
   Future<void> selectDialogueVoice(String voiceId) async {
+    _clearSynthesisCache();
     await updateSettings(_settings.copyWith(dialogueVoiceId: voiceId));
   }
 
   Future<void> toggleDialogueVoice(bool enabled) async {
+    _clearSynthesisCache();
     await updateSettings(_settings.copyWith(enableDialogueVoice: enabled));
   }
 
@@ -686,7 +1207,7 @@ class LaziBookAudioController extends ChangeNotifier {
 
   Future<void> previewVoice(VoiceProfile voice) async {
     const sampleLine =
-        'Xin chào, đây là giọng đọc miền Nam của ứng dụng Sách Hội Thánh. Chúc bạn giờ đọc sách thật bình an.';
+        'Xin chào, đây là giọng đọc miền Nam của ứng dụng Thiên Thư. Chúc bạn giờ đọc sách thật bình an.';
     if (!_enablePlatformPlugins) return;
     VieNeuOnnxBridge.unlockAudio();
 
@@ -716,7 +1237,7 @@ class LaziBookAudioController extends ChangeNotifier {
         speed: 1.0,
       );
       if (wav != null) {
-        final player = _speechPlayer ??= AudioPlayer(playerId: 'lazibook_speech');
+        final player = _getSpeechPlayerA();
         await player.play(BytesSource(wav, mimeType: 'audio/wav'));
         return;
       }
@@ -814,11 +1335,14 @@ class LaziBookAudioController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _cancelDownloadRequested = true;
+    _clearSynthesisCache();
     _wordTicker?.cancel();
     _sleepTicker?.cancel();
     _listeningStatsTicker?.cancel();
     _ambientService.dispose();
-    _speechPlayer?.dispose();
+    _speechPlayerA?.dispose();
+    _speechPlayerB?.dispose();
     super.dispose();
   }
 }

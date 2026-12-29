@@ -5,19 +5,19 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="Sách Hội Thánh — Ứng dụng đọc sách chuẩn Apple Books tích hợp Audio chuẩn LaziBook.">
+  <meta name="description" content="Thiên Thư — Ứng dụng đọc và nghe sách Hội Thánh chuẩn Apple Books & LaziBook.">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 
   <!-- iPadOS / iOS & Android PWA meta tags -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="Sách Hội Thánh">
-  <meta name="theme-color" content="#FAF8F3">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Thiên Thư">
+  <meta name="theme-color" content="#162433">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>Sách Hội Thánh — Apple Books &amp; LaziBook Audio</title>
+  <title>Thiên Thư — Sách Hội Thánh</title>
   <link rel="manifest" href="manifest.json">
   <style>
     html, body {
@@ -37,14 +37,25 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 12px;
+      gap: 16px;
       background: #FAF8F3;
       transition: opacity 0.25s ease;
     }
+    .brand-logo-wrap {
+      width: 90px;
+      height: 90px;
+      border-radius: 25px;
+      background: linear-gradient(135deg, #1D3146 0%, #111D2B 100%);
+      border: 1.5px solid rgba(229, 188, 130, 0.45);
+      box-shadow: 0 12px 28px rgba(14, 23, 34, 0.24);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
     .loader-ring {
-      width: 34px;
-      height: 34px;
-      border: 3px solid #E2D9C8;
+      width: 28px;
+      height: 28px;
+      border: 2.8px solid #E2D9C8;
       border-top-color: #8C5319;
       border-radius: 50%;
       animation: spin 0.9s linear infinite;
@@ -54,9 +65,32 @@
 </head>
 <body>
   <div id="app-loader">
+    <div class="brand-logo-wrap" aria-hidden="true">
+      <svg width="74" height="74" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <radialGradient id="archGlow" cx="50%" cy="35%" r="42%">
+            <stop offset="0%" stop-color="#F7E2C0" stop-opacity="0.22"/>
+            <stop offset="65%" stop-color="#E5BC82" stop-opacity="0.06"/>
+            <stop offset="100%" stop-color="#E5BC82" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <path d="M17.9 41.6V28.2C17.9 17.3 25 11.2 32 9.3C39 11.2 46.1 17.3 46.1 28.2V41.6Q32 44.8 17.9 41.6Z" fill="url(#archGlow)"/>
+        <path d="M21.4 39.7V28.5C21.4 19.8 26.6 14.7 32 13.1C37.4 14.7 42.6 19.8 42.6 28.5V39.7" stroke="#E5BC82" stroke-opacity="0.28" stroke-width="1.1" stroke-linecap="round"/>
+        <path d="M17.9 41.6V28.2C17.9 17.3 25 11.2 32 9.3C39 11.2 46.1 17.3 46.1 28.2V41.6" stroke="#E5BC82" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M32 16.3V36.2M26.9 24H37.1" stroke="#F7E2C0" stroke-width="1.4" stroke-linecap="round"/>
+        <path d="M29.3 21.3L34.7 26.7M34.7 21.3L29.3 26.7" stroke="#F7E2C0" stroke-opacity="0.48" stroke-width="0.9" stroke-linecap="round"/>
+        <circle cx="32" cy="24" r="1.4" fill="#F7E2C0"/>
+        <path d="M32 50.9Q21.8 45.1 9.3 47.7V41.3Q21.8 38.7 32 44.5Z" fill="#E5BC82" fill-opacity="0.13"/>
+        <path d="M32 50.9Q42.2 45.1 54.7 47.7V41.3Q42.2 38.7 32 44.5Z" fill="#E5BC82" fill-opacity="0.13"/>
+        <path d="M9.3 41.3Q21.8 38.7 32 44.5Q42.2 38.7 54.7 41.3" stroke="#E5BC82" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M9.3 47.7Q21.8 45.1 32 50.9Q42.2 45.1 54.7 47.7" stroke="#E5BC82" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M9.3 41.3V47.7M54.7 41.3V47.7M32 44.5V50.9" stroke="#E5BC82" stroke-width="1.9" stroke-linecap="round"/>
+        <path d="M14.1 53.1Q32 55.7 49.9 53.1" stroke="#E5BC82" stroke-opacity="0.42" stroke-width="1.1" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <div style="font-weight: 700; font-size: 25px; letter-spacing: -0.2px;">Thiên Thư</div>
+    <div style="font-size: 16px; color: #6B6258;">Đang mở kệ sách ngoại tuyến của bạn...</div>
     <div class="loader-ring"></div>
-    <div style="font-weight: 700; font-size: 16px;">Sách Hội Thánh</div>
-    <div style="font-size: 13px; color: #6B6258;">Đang mở kệ sách của bạn...</div>
   </div>
   <script>
     window.addEventListener('flutter-first-frame', function () {

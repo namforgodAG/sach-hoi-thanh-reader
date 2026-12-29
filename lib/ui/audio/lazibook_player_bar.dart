@@ -75,10 +75,10 @@ class LaziBookPlayerBar extends StatelessWidget {
                             isDialogueActive
                                 ? Icons.record_voice_over_rounded
                                 : Icons.headphones_rounded,
-                            size: 18,
+                            size: 21,
                             color: palette.accent,
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               isDialogueActive
@@ -87,7 +87,7 @@ class LaziBookPlayerBar extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 13,
+                                fontSize: 15,
                                 fontWeight: FontWeight.w700,
                                 color: palette.textPrimary,
                               ),
@@ -105,7 +105,7 @@ class LaziBookPlayerBar extends StatelessWidget {
                         label: Text(
                           audio.settings.ambientSound.label,
                           style: TextStyle(
-                            fontSize: 11,
+                            fontSize: 13,
                             color: palette.accent,
                             fontWeight: FontWeight.w600,
                           ),
@@ -120,7 +120,7 @@ class LaziBookPlayerBar extends StatelessWidget {
                       child: Text(
                         '⏱ ${audio.sleepTimerBadgeLabel}',
                         style: TextStyle(
-                          fontSize: 11,
+                          fontSize: 13,
                           fontWeight: FontWeight.w700,
                           color: palette.accent,
                         ),
@@ -138,8 +138,8 @@ class LaziBookPlayerBar extends StatelessWidget {
                     borderRadius: BorderRadius.circular(12),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
+                        horizontal: 10,
+                        vertical: 5,
                       ),
                       decoration: BoxDecoration(
                         color: palette.surface,
@@ -149,7 +149,7 @@ class LaziBookPlayerBar extends StatelessWidget {
                       child: Text(
                         '${audio.currentSpeed.toStringAsFixed(1)}x',
                         style: TextStyle(
-                          fontSize: 12,
+                          fontSize: 14,
                           fontWeight: FontWeight.w700,
                           color: palette.textPrimary,
                         ),

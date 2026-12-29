@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Android & iOS/iPadOS Releases
 
 on:
   push:
@@ -9,7 +9,8 @@ permissions:
   contents: write
 
 jobs:
-  build-android-apk:
+  build-android:
+    name: Build Android (.apk & .aab)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -33,25 +34,93 @@ jobs:
       - name: Build Android Release APK
         run: flutter build apk --release
 
-      - name: Rename APK for easy download
-        run: cp build/app/outputs/flutter-apk/app-release.apk SachHoiThanh-Android.apk
+      - name: Build Android App Bundle (Play Store)
+        run: flutter build appbundle --release
 
-      - name: Upload APK Artifact
+      - name: Prepare Android release files
+        run: |
+          mkdir -p release-android
+          cp build/app/outputs/flutter-apk/app-release.apk release-android/ThienThu-Android.apk
+          cp build/app/outputs/bundle/release/app-release.aab release-android/ThienThu-Android-PlayStore.aab
+
+      - name: Upload Android Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: SachHoiThanh-Android-APK
-          path: SachHoiThanh-Android.apk
+          name: ThienThu-Android-Packages
+          path: release-android/
 
-      - name: Publish APK to GitHub Releases
+  build-ios-ipad:
+    name: Build iOS & iPadOS (.ipa)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Universal iOS & iPadOS Release (arm64, no-codesign)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package IPA for iPhone & iPad
+        run: |
+          mkdir -p release-ios/Payload
+          cp -R build/ios/iphoneos/Runner.app release-ios/Payload/Runner.app
+          cd release-ios
+          zip -r -y ThienThu-iOS-iPad.ipa Payload
+          rm -rf Payload
+
+      - name: Upload iOS & iPadOS IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ThienThu-iOS-iPad-IPA
+          path: release-ios/ThienThu-iOS-iPad.ipa
+
+  publish-release:
+    name: Publish GitHub Release (Android + iOS/iPadOS)
+    needs: [ build-android, build-ios-ipad ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Android Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ThienThu-Android-Packages
+          path: release-files
+
+      - name: Download iOS & iPadOS Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ThienThu-iOS-iPad-IPA
+          path: release-files
+
+      - name: Publish Release to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: android-latest
-          name: Sách Hội Thánh (Bản cài Android .apk)
+          tag_name: thien-thu-latest
+          name: Thiên Thư v1.1.0 (Android .apk/.aab & iOS/iPadOS .ipa)
           body: |
-            Bản cài đặt trực tiếp ứng dụng **Sách Hội Thánh** cho điện thoại & máy tính bảng Android.
+            Bản đóng gói chính thức ứng dụng **Thiên Thư — Sách Hội Thánh** cho **Android**, **iPhone** và **iPad**.
 
-            **Cách cài đặt trên điện thoại Android:**
-            1. Bấm tải tệp **SachHoiThanh-Android.apk** bên dưới.
-            2. Mở tệp vừa tải → nếu máy hỏi quyền, bật **"Cho phép cài đặt ứng dụng không rõ nguồn gốc"** → bấm **Cài đặt**.
-          files: SachHoiThanh-Android.apk
+            ### 1. Cài đặt trên điện thoại / máy tính bảng Android
+            - Tải tệp **`ThienThu-Android.apk`** bên dưới.
+            - Mở tệp vừa tải → nếu máy hỏi quyền, bật **"Cho phép cài đặt ứng dụng không rõ nguồn gốc"** → bấm **Cài đặt**.
+            - *(Tệp `ThienThu-Android-PlayStore.aab` dành riêng nếu bạn muốn tải lên Google Play Console.)*
+
+            ### 2. Cài đặt trên iPhone & iPad
+            - **Cách nhanh nhất (không cần máy tính, 1 chạm, hỗ trợ chạy Offline 100%):**
+              1. Mở **Safari** trên iPhone/iPad và truy cập: https://namforgodag.github.io/sach-hoi-thanh-reader/
+              2. Bấm nút **Chia sẻ (Share)** → chọn **"Thêm vào Màn hình chính"** (*Add to Home Screen*).
+            - **Cách cài bản Native `.ipa` (`ThienThu-iOS-iPad.ipa`):**
+              - Tệp `.ipa` được biên dịch chuẩn Universal cho cả **iPhone & iPad** (chưa ký chứng chỉ Apple Developer).
+              - Có thể cài trực tiếp qua **AltStore**, **Sideloadly**, **SideStore**, hoặc ký bằng tài khoản Apple Developer / Xcode để cài lên máy & đẩy lên TestFlight / App Store.
+          files: |
+            release-files/ThienThu-Android.apk
+            release-files/ThienThu-Android-PlayStore.aab
+            release-files/ThienThu-iOS-iPad.ipa
           make_latest: true

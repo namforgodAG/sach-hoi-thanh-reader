@@ -80,7 +80,7 @@ class BackgroundAudioService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_UPDATE -> {
-                val bookTitle = intent.getStringExtra("bookTitle") ?: "Sách Hội Thánh"
+                val bookTitle = intent.getStringExtra("bookTitle") ?: "Thiên Thư"
                 val chapterTitle = intent.getStringExtra("chapterTitle") ?: ""
                 val voiceName = intent.getStringExtra("voiceName") ?: "VieNeu ONNX"
                 val isPlaying = intent.getBooleanExtra("isPlaying", false)
@@ -116,7 +116,7 @@ class BackgroundAudioService : Service() {
             MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, bookTitle)
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, subtitle)
-                .putString(MediaMetadata.METADATA_KEY_ALBUM, "Sách Hội Thánh")
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, "Thiên Thư")
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, (totalSentences * 6000).toLong())
                 .build()
         )
@@ -228,7 +228,7 @@ class BackgroundAudioService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Nghe đọc sách Sách Hội Thánh",
+                "Nghe đọc sách Thiên Thư",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = "Điều khiển nghe sách trên màn hình khóa và thanh thông báo"

@@ -165,9 +165,9 @@ class ResourcesScreen extends StatelessWidget {
                   child: Text(
                     'Danh mục lưu sẵn ngoại tuyến. Khi bấm xem video trực tuyến sẽ mở trong trình xem tích hợp.',
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: 15,
                       color: palette.textSecondary,
-                      height: 1.4,
+                      height: 1.45,
                     ),
                   ),
                 ),
@@ -175,9 +175,9 @@ class ResourcesScreen extends StatelessWidget {
             ),
           ),
           ...videos.map((v) => Card(
-                margin: const EdgeInsets.only(bottom: 12),
+                margin: const EdgeInsets.only(bottom: 14),
                 child: Padding(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(18),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -185,8 +185,8 @@ class ResourcesScreen extends StatelessWidget {
                         children: [
                           Container(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
+                              horizontal: 10,
+                              vertical: 4,
                             ),
                             decoration: BoxDecoration(
                               color: palette.accentSoft,
@@ -195,7 +195,7 @@ class ResourcesScreen extends StatelessWidget {
                             child: Text(
                               '${v.category} • ${v.durationLabel}',
                               style: TextStyle(
-                                fontSize: 11,
+                                fontSize: 13,
                                 fontWeight: FontWeight.w700,
                                 color: palette.accent,
                               ),
@@ -207,7 +207,7 @@ class ResourcesScreen extends StatelessWidget {
                             onPressed: () => resources.removeVideo(v.id),
                             icon: Icon(
                               Icons.delete_outline_rounded,
-                              size: 18,
+                              size: 22,
                               color: palette.textSecondary,
                             ),
                           ),
@@ -217,7 +217,7 @@ class ResourcesScreen extends StatelessWidget {
                       Text(
                         v.title,
                         style: TextStyle(
-                          fontSize: 16,
+                          fontSize: 18.5,
                           fontWeight: FontWeight.w700,
                           color: palette.textPrimary,
                         ),
@@ -226,7 +226,7 @@ class ResourcesScreen extends StatelessWidget {
                       Text(
                         v.speaker,
                         style: TextStyle(
-                          fontSize: 13,
+                          fontSize: 15,
                           color: palette.textSecondary,
                         ),
                       ),
@@ -235,9 +235,9 @@ class ResourcesScreen extends StatelessWidget {
                         Text(
                           v.notes,
                           style: TextStyle(
-                            fontSize: 13,
+                            fontSize: 15,
                             color: palette.textPrimary,
-                            height: 1.4,
+                            height: 1.45,
                           ),
                         ),
                       ],
