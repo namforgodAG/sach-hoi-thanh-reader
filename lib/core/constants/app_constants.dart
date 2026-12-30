@@ -3,7 +3,7 @@ class AppConstants {
 
   static const String appName = 'Thiên Thư';
   static const String appTagline = 'Sách Hội Thánh';
-  static const String appSubtitle = 'Sách Hội Thánh • Đọc chuẩn Apple Books • Nghe chuẩn LaziBook';
+  static const String appSubtitle = 'Thiên Thư • Đọc tĩnh tại & Nghe sâu lắng';
   static const String defaultChurchName = 'Hội Thánh Tin Lành Lời Sống';
   static const String defaultVieNeuServerUrl = 'http://127.0.0.1:8123';
 

@@ -1,7 +1,7 @@
 name: church_reading_app
 description: "Thiên Thư — Ứng dụng đọc và nghe sách Hội Thánh chuẩn tinh tế (Android, iOS, iPad & Web)."
 publish_to: 'none'
-version: 1.1.0+2
+version: 1.1.1+3
 
 environment:
   sdk: ^3.10.0

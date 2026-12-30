@@ -277,11 +277,12 @@ void main() {
     expect(find.byType(LaziBookPlayerBar), findsNothing);
     expect(find.text('Tạm dừng'), findsWidgets);
 
-    // 4. Open LaziBook Audio Sheet -> verify Thục Đoan ONNX voice & offline chapter download card
+    // 4. Open Phòng Audio Thiên Thư -> verify zero LaziBook branding, Thục Đoan ONNX voice & offline chapter download card
     await tester.tap(find.text('Âm thanh'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
-    expect(find.text('Phòng Audio LaziBook'), findsOneWidget);
+    expect(find.text('Phòng Audio Thiên Thư'), findsOneWidget);
+    expect(find.textContaining('LaziBook'), findsNothing);
     expect(find.text('Thục Đoan (Nữ Miền Nam)'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Tải sẵn chương này'),

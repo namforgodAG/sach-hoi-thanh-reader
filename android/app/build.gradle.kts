@@ -36,6 +36,13 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+
+    packaging {
+        jniLibs {
+            // Bắt buộc lưu .so không nén, căn chỉnh chuẩn 16 KB cho Android 15 & Android 16
+            useLegacyPackaging = false
+        }
+    }
 }
 
 kotlin {
@@ -49,5 +56,6 @@ flutter {
 }
 
 dependencies {
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.21.0")
+    // Bản 1.24.3 đã căn chỉnh đủ 16 KB ELF cho cả libonnxruntime.so và libonnxruntime4j_jni.so (fix triệt để lỗi Android 15/16)
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.24.3")
 }

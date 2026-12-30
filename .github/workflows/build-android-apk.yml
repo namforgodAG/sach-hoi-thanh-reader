@@ -34,6 +34,20 @@ jobs:
       - name: Build Android Release APK
         run: flutter build apk --release
 
+      - name: Verify 16 KB ELF alignment for Android 15 & 16
+        run: |
+          mkdir -p /tmp/elf_verify
+          unzip -q build/app/outputs/flutter-apk/app-release.apk 'lib/arm64-v8a/*.so' 'lib/x86_64/*.so' -d /tmp/elf_verify
+          for f in /tmp/elf_verify/lib/arm64-v8a/*.so /tmp/elf_verify/lib/x86_64/*.so; do
+            echo "=== Checking $(basename "$f") ($f) ==="
+            readelf -W -l "$f" | grep LOAD
+            if readelf -W -l "$f" | grep LOAD | grep -qE '0x1000$'; then
+              echo "ERROR: $f is only 4 KB aligned (0x1000)!"
+              exit 1
+            fi
+          done
+          echo "ALL 64-bit native libraries verified 16 KB aligned!"
+
       - name: Build Android App Bundle (Play Store)
         run: flutter build appbundle --release
 
@@ -103,9 +117,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: thien-thu-latest
-          name: Thiên Thư v1.1.0 (Android .apk/.aab & iOS/iPadOS .ipa)
+          name: Thiên Thư v1.1.1 (Android 16KB .apk/.aab & iOS/iPadOS .ipa)
           body: |
-            Bản đóng gói chính thức ứng dụng **Thiên Thư — Sách Hội Thánh** cho **Android**, **iPhone** và **iPad**.
+            Bản đóng gói chính thức ứng dụng **Thiên Thư — Sách Hội Thánh** (tương thích chuẩn **16 KB page size cho Android 15 & Android 16**, đồng bộ thương hiệu Thiên Thư và tối ưu hiển thị trọn vẹn chữ trong Phòng Audio Thiên Thư).
 
             ### 1. Cài đặt trên điện thoại / máy tính bảng Android
             - Tải tệp **`ThienThu-Android.apk`** bên dưới.

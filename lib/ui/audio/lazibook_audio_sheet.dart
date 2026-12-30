@@ -5,10 +5,10 @@ import 'package:church_reading_app/models/book.dart';
 import 'package:church_reading_app/services/lazibook_audio_controller.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Bảng điều khiển Audio đầy đủ chuẩn LaziBook tích hợp 100% VieNeu-TTS ONNX (.onnx):
-/// - Nút tải & cài trọn gói mô hình .onnx VieNeu-TTS v3 Nano (Nam & Nữ miền Nam) chạy 100% độc lập thiết bị
+/// Bảng điều khiển Phòng Audio Thiên Thư tích hợp 100% VieNeu-TTS ONNX (.onnx):
+/// - Tải & cài trọn gói mô hình .onnx VieNeu-TTS v3 Nano (Nam & Nữ miền Nam) chạy độc lập trên thiết bị
 /// - Tải sẵn trọn chương âm thanh offline (0% CPU AI khi phát lại, tiết kiệm pin tối đa)
-/// - Chọn giọng đọc (Ái Hân Nữ Miền Nam, Adam Nam Miền Nam, Mỹ Duyên, Đức Trí) + nút Nghe thử
+/// - Chọn giọng đọc miền Nam (Thục Đoan, Ái Hân, Adam, Mỹ Duyên, Đức Trí) + Nghe thử
 /// - Giọng riêng cho lời thoại trong ngoặc kép
 /// - Kho âm thanh nền thư giãn (Mưa, Suối, Lửa trại, Đêm tĩnh, Nhạc thiền)
 /// - Tốc độ 0.5x – 2.0x lưu riêng từng cuốn + Hẹn giờ tắt ngủ (5–60 phút / Hết chương)
@@ -52,7 +52,7 @@ class LaziBookAudioSheet extends StatelessWidget {
         return DefaultTabController(
           length: 3,
           child: SizedBox(
-            height: MediaQuery.of(context).size.height * 0.85,
+            height: MediaQuery.of(context).size.height * 0.88,
             child: Material(
               color: palette.elevatedSurface,
               shape: RoundedRectangleBorder(
@@ -75,13 +75,17 @@ class LaziBookAudioSheet extends StatelessWidget {
                       ),
                     ),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 10, 12, 4),
+                      padding: const EdgeInsets.fromLTRB(20, 12, 12, 8),
                       child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Icon(
-                            Icons.graphic_eq_rounded,
-                            color: palette.accent,
-                            size: 26,
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Icon(
+                              Icons.graphic_eq_rounded,
+                              color: palette.accent,
+                              size: 26,
+                            ),
                           ),
                           const SizedBox(width: 10),
                           Expanded(
@@ -89,17 +93,20 @@ class LaziBookAudioSheet extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'Phòng Audio LaziBook',
+                                  'Phòng Audio Thiên Thư',
                                   style: TextStyle(
                                     fontSize: 20,
                                     fontWeight: FontWeight.w700,
                                     color: palette.textPrimary,
+                                    height: 1.25,
                                   ),
                                 ),
+                                const SizedBox(height: 3),
                                 Text(
                                   'Giọng đang chọn: ${audio.currentSpeakingVoice.name} • ${speed.toStringAsFixed(2)}x',
                                   style: TextStyle(
                                     fontSize: 14,
+                                    height: 1.35,
                                     color: palette.textSecondary,
                                   ),
                                 ),
@@ -121,7 +128,7 @@ class LaziBookAudioSheet extends StatelessWidget {
                     if (audio.statusBanner != null)
                       Container(
                         width: double.infinity,
-                        margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                        margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                         padding: const EdgeInsets.symmetric(
                           horizontal: 14,
                           vertical: 10,
@@ -134,6 +141,7 @@ class LaziBookAudioSheet extends StatelessWidget {
                           audio.statusBanner!,
                           style: TextStyle(
                             fontSize: 14,
+                            height: 1.4,
                             color: palette.accent,
                             fontWeight: FontWeight.w600,
                           ),
@@ -143,25 +151,50 @@ class LaziBookAudioSheet extends StatelessWidget {
                       labelColor: palette.accent,
                       unselectedLabelColor: palette.textSecondary,
                       indicatorColor: palette.accent,
+                      dividerColor: palette.divider,
+                      labelPadding: const EdgeInsets.symmetric(horizontal: 6),
+                      labelStyle: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      unselectedLabelStyle: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                      ),
                       tabs: const [
-                        Tab(text: 'Giọng VieNeu .onnx'),
-                        Tab(text: 'Âm thanh nền'),
-                        Tab(text: 'Tốc độ & Hẹn giờ'),
+                        Tab(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text('Giọng đọc'),
+                          ),
+                        ),
+                        Tab(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text('Âm thanh nền'),
+                          ),
+                        ),
+                        Tab(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text('Tốc độ & Hẹn giờ'),
+                          ),
+                        ),
                       ],
                     ),
                     Expanded(
                       child: TabBarView(
                         children: [
-                          // TAB 1: VieNeu-TTS ONNX (.onnx) 100% độc lập thiết bị
+                          // TAB 1: Giọng đọc Thiên Thư — VieNeu-TTS ONNX (.onnx) 100% độc lập thiết bị
                           ListView(
-                            padding: const EdgeInsets.all(16),
+                            padding: const EdgeInsets.fromLTRB(16, 16, 16, 36),
                             children: [
                               _buildOnnxInstallerCard(onnxProgress),
-                              const SizedBox(height: 14),
+                              const SizedBox(height: 16),
                               _sectionLabel(
-                                'Giọng Miền Nam Nam & Nữ • VieNeu-TTS .onnx (Độc lập thiết bị)',
+                                'Giọng Miền Nam • VieNeu-TTS .onnx (Chạy trực tiếp trên máy)',
                               ),
-                              const SizedBox(height: 8),
+                              const SizedBox(height: 10),
                               ...onnxVoices.map(
                                 (v) => _voiceTile(
                                   voice: v,
@@ -201,14 +234,19 @@ class LaziBookAudioSheet extends StatelessWidget {
                                           style: TextStyle(
                                             fontWeight: FontWeight.w700,
                                             color: palette.textPrimary,
-                                            fontSize: 14,
+                                            fontSize: 15.5,
+                                            height: 1.35,
                                           ),
                                         ),
-                                        subtitle: Text(
-                                          'Tự nhận diện lời thoại để đổi sang giọng thứ hai (Nam/Nữ miền Nam).',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: palette.textSecondary,
+                                        subtitle: Padding(
+                                          padding: const EdgeInsets.only(top: 4),
+                                          child: Text(
+                                            'Tự nhận diện lời thoại để đổi sang giọng thứ hai (Nam/Nữ miền Nam).',
+                                            style: TextStyle(
+                                              fontSize: 13.5,
+                                              height: 1.4,
+                                              color: palette.textSecondary,
+                                            ),
                                           ),
                                         ),
                                         value: settings.enableDialogueVoice,
@@ -216,7 +254,7 @@ class LaziBookAudioSheet extends StatelessWidget {
                                         onChanged: audio.toggleDialogueVoice,
                                       ),
                                       if (settings.enableDialogueVoice) ...[
-                                        const SizedBox(height: 8),
+                                        const SizedBox(height: 10),
                                         Wrap(
                                           spacing: 8,
                                           runSpacing: 8,
@@ -225,7 +263,10 @@ class LaziBookAudioSheet extends StatelessWidget {
                                                 settings.dialogueVoiceId == v.id;
                                             return ChoiceChip(
                                               label: Text(
-                                                '${v.name} (${v.gender})',
+                                                v.name,
+                                                style: const TextStyle(
+                                                  fontSize: 13.5,
+                                                ),
                                               ),
                                               selected: isDlg,
                                               selectedColor: palette.accentSoft,
@@ -239,11 +280,11 @@ class LaziBookAudioSheet extends StatelessWidget {
                                   ),
                                 ),
                               ),
-                              const SizedBox(height: 16),
+                              const SizedBox(height: 18),
                               _sectionLabel(
                                 'VieNeu-TTS Server 48kHz (Tùy chọn qua máy tính LAN)',
                               ),
-                              const SizedBox(height: 8),
+                              const SizedBox(height: 10),
                               ...serverVoices.map(
                                 (v) => _voiceTile(
                                   voice: v,
@@ -252,9 +293,9 @@ class LaziBookAudioSheet extends StatelessWidget {
                                   onPreview: () => audio.previewVoice(v),
                                 ),
                               ),
-                              const SizedBox(height: 16),
+                              const SizedBox(height: 18),
                               _sectionLabel('Giọng dự phòng trên hệ điều hành'),
-                              const SizedBox(height: 8),
+                              const SizedBox(height: 10),
                               ...deviceVoices.map(
                                 (v) => _voiceTile(
                                   voice: v,
@@ -266,9 +307,9 @@ class LaziBookAudioSheet extends StatelessWidget {
                             ],
                           ),
 
-                          // TAB 2: Trình trộn âm thanh nền thư giãn kiểu LaziBook
+                          // TAB 2: Không gian âm thanh nền thư giãn (100% ngoại tuyến)
                           ListView(
-                            padding: const EdgeInsets.all(16),
+                            padding: const EdgeInsets.fromLTRB(16, 16, 16, 36),
                             children: [
                               _sectionLabel(
                                 'Không gian âm thanh nền (100% ngoại tuyến)',
@@ -282,40 +323,78 @@ class LaziBookAudioSheet extends StatelessWidget {
                                   color: selected
                                       ? palette.accentSoft
                                       : palette.surface,
-                                  child: ListTile(
-                                    leading: Icon(
-                                      _ambientIcon(ambient),
-                                      color: selected
-                                          ? palette.accent
-                                          : palette.textSecondary,
-                                    ),
-                                    title: Text(
-                                      ambient.label,
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        color: palette.textPrimary,
-                                      ),
-                                    ),
-                                    subtitle: Text(
-                                      ambient.subtitle,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: palette.textSecondary,
-                                      ),
-                                    ),
-                                    trailing: selected
-                                        ? Icon(Icons.check_circle_rounded,
-                                            color: palette.accent)
-                                        : null,
+                                  child: InkWell(
                                     onTap: () => audio.setAmbientSound(ambient),
+                                    borderRadius: BorderRadius.circular(14),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 12,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            _ambientIcon(ambient),
+                                            size: 24,
+                                            color: selected
+                                                ? palette.accent
+                                                : palette.textSecondary,
+                                          ),
+                                          const SizedBox(width: 14),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  ambient.label,
+                                                  style: TextStyle(
+                                                    fontSize: 16,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: palette.textPrimary,
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 3),
+                                                Text(
+                                                  ambient.subtitle,
+                                                  style: TextStyle(
+                                                    fontSize: 13.5,
+                                                    height: 1.4,
+                                                    color: palette.textSecondary,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          if (selected) ...[
+                                            const SizedBox(width: 8),
+                                            Icon(
+                                              Icons.check_circle_rounded,
+                                              color: palette.accent,
+                                              size: 24,
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
                                   ),
                                 );
                               }),
                               const SizedBox(height: 12),
+                              Text(
+                                'Âm lượng tiếng nền: ${(settings.ambientVolume * 100).round()}%',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                  color: palette.textPrimary,
+                                ),
+                              ),
                               Row(
                                 children: [
-                                  Icon(Icons.volume_down_rounded,
-                                      color: palette.textSecondary),
+                                  Icon(
+                                    Icons.volume_down_rounded,
+                                    color: palette.textSecondary,
+                                  ),
                                   Expanded(
                                     child: Slider(
                                       value: settings.ambientVolume,
@@ -325,12 +404,9 @@ class LaziBookAudioSheet extends StatelessWidget {
                                       onChanged: audio.setAmbientVolume,
                                     ),
                                   ),
-                                  Text(
-                                    '${(settings.ambientVolume * 100).round()}%',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      color: palette.textPrimary,
-                                    ),
+                                  Icon(
+                                    Icons.volume_up_rounded,
+                                    color: palette.textSecondary,
                                   ),
                                 ],
                               ),
@@ -339,6 +415,7 @@ class LaziBookAudioSheet extends StatelessWidget {
                                 title: Text(
                                   'Nhạc chuông nhẹ khi chuyển chương',
                                   style: TextStyle(
+                                    fontSize: 15.5,
                                     fontWeight: FontWeight.w600,
                                     color: palette.textPrimary,
                                   ),
@@ -354,7 +431,7 @@ class LaziBookAudioSheet extends StatelessWidget {
 
                           // TAB 3: Tốc độ 0.5x-2.0x, Hẹn giờ ngủ & Nhịp nghỉ
                           ListView(
-                            padding: const EdgeInsets.all(16),
+                            padding: const EdgeInsets.fromLTRB(16, 16, 16, 36),
                             children: [
                               _sectionLabel(
                                 'Tốc độ đọc riêng cho cuốn này (${speed.toStringAsFixed(2)}x)',
@@ -426,15 +503,20 @@ class LaziBookAudioSheet extends StatelessWidget {
                                 title: Text(
                                   'Tự động lật trang theo giọng đọc',
                                   style: TextStyle(
+                                    fontSize: 15.5,
                                     fontWeight: FontWeight.w600,
                                     color: palette.textPrimary,
                                   ),
                                 ),
-                                subtitle: Text(
-                                  'Trang sách tự chuyển mượt khi giọng đọc sang trang mới.',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: palette.textSecondary,
+                                subtitle: Padding(
+                                  padding: const EdgeInsets.only(top: 3),
+                                  child: Text(
+                                    'Trang sách tự chuyển mượt khi giọng đọc sang trang mới.',
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      height: 1.4,
+                                      color: palette.textSecondary,
+                                    ),
                                   ),
                                 ),
                                 value: settings.autoTurnPage,
@@ -443,59 +525,61 @@ class LaziBookAudioSheet extends StatelessWidget {
                                   settings.copyWith(autoTurnPage: v),
                                 ),
                               ),
-                              const SizedBox(height: 6),
-                                Text(
-                                  'Nghỉ giữa câu: ${settings.sentencePauseMs} ms (thấp = nối câu mượt hơn)',
-                                  style: TextStyle(
-                                    fontSize: 15,
-                                    color: palette.textSecondary,
-                                  ),
+                              const SizedBox(height: 8),
+                              Text(
+                                'Nghỉ giữa câu: ${settings.sentencePauseMs} ms (thấp = nối câu mượt hơn)',
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  height: 1.4,
+                                  color: palette.textSecondary,
                                 ),
-                                Slider(
-                                  value: settings.sentencePauseMs
-                                      .toDouble()
-                                      .clamp(0, 600),
-                                  min: 0,
-                                  max: 600,
-                                  divisions: 12,
-                                  activeColor: palette.accent,
-                                  onChanged: (v) => audio.updateSettings(
-                                    settings.copyWith(sentencePauseMs: v.round()),
-                                  ),
+                              ),
+                              Slider(
+                                value: settings.sentencePauseMs
+                                    .toDouble()
+                                    .clamp(0, 600),
+                                min: 0,
+                                max: 600,
+                                divisions: 12,
+                                activeColor: palette.accent,
+                                onChanged: (v) => audio.updateSettings(
+                                  settings.copyWith(sentencePauseMs: v.round()),
                                 ),
-                                Text(
-                                  'Nghỉ giữa đoạn: ${settings.paragraphPauseMs} ms',
-                                  style: TextStyle(
-                                    fontSize: 15,
-                                    color: palette.textSecondary,
-                                  ),
+                              ),
+                              Text(
+                                'Nghỉ giữa đoạn: ${settings.paragraphPauseMs} ms',
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  height: 1.4,
+                                  color: palette.textSecondary,
                                 ),
-                                Slider(
-                                  value: settings.paragraphPauseMs
-                                      .toDouble()
-                                      .clamp(80, 1000),
-                                  min: 80,
-                                  max: 1000,
-                                  divisions: 12,
-                                  activeColor: palette.accent,
-                                  onChanged: (v) => audio.updateSettings(
-                                    settings.copyWith(paragraphPauseMs: v.round()),
-                                  ),
+                              ),
+                              Slider(
+                                value: settings.paragraphPauseMs
+                                    .toDouble()
+                                    .clamp(80, 1000),
+                                min: 80,
+                                max: 1000,
+                                divisions: 12,
+                                activeColor: palette.accent,
+                                onChanged: (v) => audio.updateSettings(
+                                  settings.copyWith(paragraphPauseMs: v.round()),
                                 ),
-                              ],
-                            ),
-                          ],
-                        ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),
-          );
-        },
-      );
-    }
+          ),
+        );
+      },
+    );
+  }
 
   Widget _buildOnnxInstallerCard(dynamic onnxProgress) {
     final isReady = onnxProgress.isReady as bool;
@@ -516,13 +600,17 @@ class LaziBookAudioSheet extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  isReady
-                      ? Icons.verified_rounded
-                      : Icons.memory_rounded,
-                  size: 24,
-                  color: palette.accent,
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(
+                    isReady
+                        ? Icons.verified_rounded
+                        : Icons.memory_rounded,
+                    size: 24,
+                    color: palette.accent,
+                  ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -532,7 +620,8 @@ class LaziBookAudioSheet extends StatelessWidget {
                         : 'Bộ mô hình VieNeu-TTS v3 Nano (.onnx)',
                     style: TextStyle(
                       fontWeight: FontWeight.w700,
-                      fontSize: 16.5,
+                      fontSize: 16,
+                      height: 1.35,
                       color: palette.textPrimary,
                     ),
                   ),
@@ -542,10 +631,14 @@ class LaziBookAudioSheet extends StatelessWidget {
             const SizedBox(height: 6),
             Text(
               message,
-              style: TextStyle(fontSize: 14, color: palette.textSecondary),
+              style: TextStyle(
+                fontSize: 14,
+                height: 1.45,
+                color: palette.textSecondary,
+              ),
             ),
             if (busy) ...[
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               LinearProgressIndicator(
                 value: progress > 0 ? progress : null,
                 minHeight: 5,
@@ -553,11 +646,17 @@ class LaziBookAudioSheet extends StatelessWidget {
                 color: palette.accent,
               ),
             ] else if (!isReady) ...[
-              const SizedBox(height: 10),
-              FilledButton.icon(
-                onPressed: audio.installOnnxModels,
-                icon: const Icon(Icons.download_for_offline_rounded, size: 20),
-                label: const Text('Cài & Nạp gói .onnx (157 MB, dùng ngoại tuyến)'),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: audio.installOnnxModels,
+                  icon: const Icon(Icons.download_for_offline_rounded, size: 20),
+                  label: const Text(
+                    'Cài gói giọng .onnx (157 MB, dùng ngoại tuyến)',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
               ),
             ],
           ],
@@ -590,13 +689,17 @@ class LaziBookAudioSheet extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  cached
-                      ? Icons.offline_pin_rounded
-                      : Icons.cloud_download_outlined,
-                  size: 23,
-                  color: cached ? palette.accent : palette.textSecondary,
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(
+                    cached
+                        ? Icons.offline_pin_rounded
+                        : Icons.cloud_download_outlined,
+                    size: 23,
+                    color: cached ? palette.accent : palette.textSecondary,
+                  ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -610,16 +713,16 @@ class LaziBookAudioSheet extends StatelessWidget {
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
                           fontSize: 15.5,
+                          height: 1.35,
                           color: palette.textPrimary,
                         ),
                       ),
-                      const SizedBox(height: 2),
+                      const SizedBox(height: 3),
                       Text(
                         '${chapter.title} • ${voice.name} (${speed.toStringAsFixed(2)}x)',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 13.5,
+                          height: 1.4,
                           color: palette.textSecondary,
                         ),
                       ),
@@ -637,7 +740,7 @@ class LaziBookAudioSheet extends StatelessWidget {
                       : 'Tổng hợp trước trọn chương vào máy để nghe đi nghe lại siêu nhẹ, không ngắt quãng và tiết kiệm pin.',
               style: TextStyle(
                 fontSize: 13.5,
-                height: 1.4,
+                height: 1.45,
                 color: palette.textSecondary,
               ),
             ),
@@ -668,7 +771,7 @@ class LaziBookAudioSheet extends StatelessWidget {
                 ],
               ),
             ] else ...[
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
@@ -705,12 +808,14 @@ class LaziBookAudioSheet extends StatelessWidget {
       text,
       style: TextStyle(
         fontSize: 15,
+        height: 1.35,
         fontWeight: FontWeight.w700,
         color: palette.textSecondary,
       ),
     );
   }
 
+  /// Thẻ giọng đọc thoáng rộng, hiện đầy đủ 100% tên giọng, nhãn công nghệ và mô tả — không bao giờ bị cắt hay nén chữ trên màn hình điện thoại.
   Widget _voiceTile({
     required VoiceProfile voice,
     required bool selected,
@@ -720,65 +825,127 @@ class LaziBookAudioSheet extends StatelessWidget {
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       color: selected ? palette.accentSoft : palette.surface,
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        leading: CircleAvatar(
-          radius: 22,
-          backgroundColor: selected ? palette.accent : palette.divider,
-          foregroundColor: selected ? Colors.white : palette.textPrimary,
-          child: Icon(
-            voice.gender == 'Nam' ? Icons.record_voice_over : Icons.face_3,
-            size: 22,
-          ),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: selected
+              ? palette.accent.withValues(alpha: 0.55)
+              : palette.divider,
         ),
-        title: Row(
-          children: [
-            Flexible(
-              child: Text(
-                voice.name,
-                style: TextStyle(
-                  fontSize: 16.5,
-                  fontWeight: FontWeight.w700,
-                  color: palette.textPrimary,
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-              decoration: BoxDecoration(
-                color: palette.elevatedSurface,
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: palette.divider),
-              ),
-              child: Text(
-                voice.badge,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                  color: palette.accent,
-                ),
-              ),
-            ),
-          ],
-        ),
-        subtitle: Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Text(
-            '${voice.gender} • ${voice.region.label}\n${voice.description}',
-            style: TextStyle(
-              fontSize: 14,
-              color: palette.textSecondary,
-              height: 1.4,
-            ),
-          ),
-        ),
-        trailing: TextButton.icon(
-          onPressed: onPreview,
-          icon: const Icon(Icons.play_circle_outline_rounded, size: 20),
-          label: const Text('Thử'),
-        ),
+      ),
+      child: InkWell(
         onTap: onSelect,
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  CircleAvatar(
+                    radius: 21,
+                    backgroundColor: selected ? palette.accent : palette.divider,
+                    foregroundColor: selected ? Colors.white : palette.textPrimary,
+                    child: Icon(
+                      voice.gender == 'Nam'
+                          ? Icons.record_voice_over_rounded
+                          : Icons.face_3_rounded,
+                      size: 21,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          voice.name,
+                          style: TextStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w700,
+                            height: 1.3,
+                            color: palette.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: palette.elevatedSurface,
+                                borderRadius: BorderRadius.circular(7),
+                                border: Border.all(color: palette.divider),
+                              ),
+                              child: Text(
+                                voice.badge,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: palette.accent,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              '${voice.gender} • ${voice.region.label}',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w500,
+                                color: palette.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (selected)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 6, top: 2),
+                      child: Icon(
+                        Icons.check_circle_rounded,
+                        color: palette.accent,
+                        size: 22,
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                voice.description,
+                style: TextStyle(
+                  fontSize: 14,
+                  height: 1.45,
+                  color: palette.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerRight,
+                child: OutlinedButton.icon(
+                  onPressed: onPreview,
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                  ),
+                  icon: const Icon(Icons.play_circle_outline_rounded, size: 19),
+                  label: const Text('Nghe thử'),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -12,7 +12,7 @@ extension PageTurnStyleX on PageTurnStyle {
   String get label {
     switch (this) {
       case PageTurnStyle.curl:
-        return 'Lật trang (Apple Books)';
+        return 'Lật trang cong';
       case PageTurnStyle.slide:
         return 'Trượt ngang';
       case PageTurnStyle.verticalScroll:
