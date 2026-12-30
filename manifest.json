@@ -5,7 +5,7 @@
     "display": "standalone",
     "background_color": "#FAF8F3",
     "theme_color": "#162433",
-    "description": "Thiên Thư — Ứng dụng đọc và nghe sách Hội Thánh chuẩn Apple Books & LaziBook.",
+    "description": "Thiên Thư — Ứng dụng đọc và nghe sách Hội Thánh tĩnh tại, chạy 100% ngoại tuyến.",
     "orientation": "any",
     "prefer_related_applications": false,
     "icons": [
