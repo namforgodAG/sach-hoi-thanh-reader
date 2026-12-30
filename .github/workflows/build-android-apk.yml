@@ -117,9 +117,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: thien-thu-latest
-          name: Thiên Thư v1.1.1 (Android 16KB .apk/.aab & iOS/iPadOS .ipa)
+          name: Thiên Thư v1.1.2 (Android 16KB Fix OOM 94% .apk/.aab & iOS/iPadOS .ipa)
           body: |
-            Bản đóng gói chính thức ứng dụng **Thiên Thư — Sách Hội Thánh** (tương thích chuẩn **16 KB page size cho Android 15 & Android 16**, đồng bộ thương hiệu Thiên Thư và tối ưu hiển thị trọn vẹn chữ trong Phòng Audio Thiên Thư).
+            Bản đóng gói chính thức ứng dụng **Thiên Thư — Sách Hội Thánh v1.1.2**:
+            - Sửa triệt để lỗi văng app khi nạp giọng đọc `.onnx` ở mức 94% (giải nén streaming ra ổ đĩa + `MappedByteBuffer` 0 MB Java Heap, tối ưu RAM ONNX Runtime `BASIC_OPT`, bật `largeHeap`, bắt toàn bộ `Throwable` và kiểm tra toàn vẹn tệp tải về).
+            - Chuẩn **16 KB page size** cho Android 15 & Android 16 và giao diện **Phòng Audio Thiên Thư** hiển thị đầy đủ chữ.
 
             ### 1. Cài đặt trên điện thoại / máy tính bảng Android
             - Tải tệp **`ThienThu-Android.apk`** bên dưới.

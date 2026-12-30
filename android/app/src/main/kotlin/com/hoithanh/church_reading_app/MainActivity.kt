@@ -60,7 +60,7 @@ class MainActivity : FlutterActivity() {
                         } else {
                             startService(intent)
                         }
-                    } catch (_: Exception) {
+                    } catch (_: Throwable) {
                         // Tránh lỗi hệ thống khi gọi từ nền trên Android 12+
                     }
                     result.success(true)
@@ -71,7 +71,7 @@ class MainActivity : FlutterActivity() {
                     }
                     try {
                         startService(intent)
-                    } catch (_: Exception) {}
+                    } catch (_: Throwable) {}
                     result.success(true)
                 }
                 else -> result.notImplemented()
@@ -88,9 +88,10 @@ class MainActivity : FlutterActivity() {
                         try {
                             val ok = onnxEngine.init(modelDir)
                             runOnUiThread { result.success(ok) }
-                        } catch (e: Exception) {
+                        } catch (t: Throwable) {
+                            val detail = "${t.javaClass.simpleName}: ${t.message ?: "Lỗi nạp VieNeu ONNX"}"
                             runOnUiThread {
-                                result.error("ONNX_INIT_ERROR", e.message ?: "Lỗi nạp VieNeu ONNX", null)
+                                result.error("ONNX_INIT_ERROR", detail, null)
                             }
                         }
                     }
@@ -111,9 +112,10 @@ class MainActivity : FlutterActivity() {
                                 outputPath = outputPath,
                             )
                             runOnUiThread { result.success(ok) }
-                        } catch (e: Exception) {
+                        } catch (t: Throwable) {
+                            val detail = "${t.javaClass.simpleName}: ${t.message ?: "Lỗi tổng hợp giọng nói"}"
                             runOnUiThread {
-                                result.error("ONNX_SYNTH_ERROR", e.message ?: "Lỗi tổng hợp giọng nói", null)
+                                result.error("ONNX_SYNTH_ERROR", detail, null)
                             }
                         }
                     }
@@ -124,8 +126,14 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
-        onnxExecutor.execute { onnxEngine.close() }
-        onnxExecutor.shutdown()
+        try {
+            onnxExecutor.execute {
+                try {
+                    onnxEngine.close()
+                } catch (_: Throwable) {}
+            }
+            onnxExecutor.shutdown()
+        } catch (_: Throwable) {}
         super.onDestroy()
     }
 }

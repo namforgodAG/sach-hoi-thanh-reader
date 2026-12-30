@@ -138,12 +138,14 @@ class BackgroundAudioService : Service() {
         mediaSession?.setPlaybackState(stateBuilder.build())
 
         val openAppIntent = packageManager.getLaunchIntentForPackage(packageName)
-        val contentIntent = PendingIntent.getActivity(
-            this,
-            0,
-            openAppIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
+        val contentIntent = openAppIntent?.let {
+            PendingIntent.getActivity(
+                this,
+                0,
+                it,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+        }
 
         fun actionPending(action: String, reqCode: Int): PendingIntent {
             val i = Intent(this, BackgroundAudioService::class.java).apply { this.action = action }
@@ -192,11 +194,10 @@ class BackgroundAudioService : Service() {
             actionPending(ACTION_REMOTE_NEXT, 3)
         ).build()
 
-        val notification = builder
+        builder
             .setContentTitle(bookTitle)
             .setContentText(subtitle)
             .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
-            .setContentIntent(contentIntent)
             .setOngoing(isPlaying)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .addAction(prevAction)
@@ -207,7 +208,10 @@ class BackgroundAudioService : Service() {
                     .setMediaSession(mediaSession?.sessionToken)
                     .setShowActionsInCompactView(0, 1, 2)
             )
-            .build()
+        if (contentIntent != null) {
+            builder.setContentIntent(contentIntent)
+        }
+        val notification = builder.build()
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -219,7 +223,7 @@ class BackgroundAudioService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             // Tránh lỗi trên các bản Android OEM hạn chế ForegroundService
         }
     }

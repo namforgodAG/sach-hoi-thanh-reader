@@ -3,14 +3,16 @@ package com.hoithanh.church_reading_app
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
+import java.nio.MappedByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
 import java.util.Random
 import java.util.zip.GZIPInputStream
@@ -25,8 +27,9 @@ import kotlin.math.roundToInt
  * (ONNX Runtime Android C++ ARM64/ARMv7), hoàn toàn KHÔNG lệ thuộc giọng hệ thống hay Internet
  * sau khi tải gói mô hình lần đầu.
  *
- * Hỗ trợ đầy đủ giọng Thục Đoan (Nữ Miền Nam kể chuyện) từ `thuc_doan_v3_nano.bin`
- * cùng Ái Hân, Adam, Mỹ Duyên, Đức Trí từ `voices_v3_nano.bin`.
+ * Tối ưu RAM siêu nhẹ cho Android 15/16:
+ * - Giải nén streaming `sea_g2p.bin.gz` thẳng ra tệp `sea_g2p.bin` (chỉ 16 KB RAM) và đọc qua MappedByteBuffer (0 MB Java Heap)
+ * - Nạp 4 mô hình `.onnx` với `BASIC_OPT` + tắt memory pattern & CPU arena thừa để tránh sốc RAM OOM
  */
 class VieNeuOnnxEngine {
     companion object {
@@ -88,7 +91,6 @@ class VieNeuOnnxEngine {
 
     fun init(modelDirPath: String): Boolean = synchronized(lock) {
         if (isReady() && initializedDir == modelDirPath) {
-            // Reload thuc_doan_v3_nano.bin if added later
             if (thucDoanFloat32 == null) {
                 loadThucDoanIfPresent(File(modelDirPath))
             }
@@ -117,44 +119,57 @@ class VieNeuOnnxEngine {
 
         releaseLocked()
 
-        val g2pRaw = gunzipFile(File(dir, "sea_g2p.bin.gz"))
-        g2pDict = SeapDict(g2pRaw)
-        voicesFloat32 = readLittleEndianFloats(File(dir, "voices_v3_nano.bin"))
-        loadThucDoanIfPresent(dir)
+        try {
+            // 1. Giải nén streaming sea_g2p.bin.gz ra ổ đĩa (16 KB RAM) rồi memory-map (0 MB Java Heap)
+            val g2pBinFile = ensureUncompressedG2pFile(dir)
+            g2pDict = SeapDict.openMapped(g2pBinFile)
 
-        val ortEnv = OrtEnvironment.getEnvironment()
-        env = ortEnv
-        val opts = OrtSession.SessionOptions().apply {
-            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-            val threads = max(1, min(4, Runtime.getRuntime().availableProcessors() / 2))
-            setIntraOpNumThreads(threads)
-            setInterOpNumThreads(1)
-        }
+            // 2. Nạp bảng giọng (~620 KB + 51 KB)
+            voicesFloat32 = readLittleEndianFloats(File(dir, "voices_v3_nano.bin"))
+            loadThucDoanIfPresent(dir)
 
-        sText = ortEnv.createSession(File(dir, "text_encoder.onnx").absolutePath, opts)
-        sDur = ortEnv.createSession(File(dir, "duration_predictor.onnx").absolutePath, opts)
-        sVe = ortEnv.createSession(File(dir, "vector_estimator.onnx").absolutePath, opts)
-        sDec = ortEnv.createSession(File(dir, "codec_decoder.onnx").absolutePath, opts)
-        opts.close()
+            // 3. Khởi tạo ONNX Runtime với cấu hình tiết kiệm RAM cho điện thoại Android
+            val ortEnv = OrtEnvironment.getEnvironment()
+            env = ortEnv
+            OrtSession.SessionOptions().use { opts ->
+                opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
+                opts.setMemoryPatternOptimization(false)
+                opts.setCPUArenaAllocator(false)
+                val threads = max(1, min(2, Runtime.getRuntime().availableProcessors() / 2))
+                opts.setIntraOpNumThreads(threads)
+                opts.setInterOpNumThreads(1)
+                try {
+                    opts.addConfigEntry("session.use_env_allocators", "1")
+                } catch (_: Throwable) {}
 
-        // Precompute unconditional CFG text context once
-        val (_, nullStyle) = getVoiceArrays("null_cfg")
-        val nullIds = longArrayOf(1L, 2L)
-        OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(nullIds), longArrayOf(1L, 2L)).use { idsT ->
-            OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(nullStyle), longArrayOf(1L, 50L, 256L)).use { styleT ->
-                sText!!.run(mapOf("ids" to idsT, "style" to styleT)).use { res ->
-                    val outT = res[0] as OnnxTensor
-                    val fb = outT.floatBuffer
-                    val arr = FloatArray(fb.remaining())
-                    fb.get(arr)
-                    nullCtxData = arr
-                    nullCtxShape = outT.info.shape
+                sText = ortEnv.createSession(File(dir, "text_encoder.onnx").absolutePath, opts)
+                sDur = ortEnv.createSession(File(dir, "duration_predictor.onnx").absolutePath, opts)
+                sVe = ortEnv.createSession(File(dir, "vector_estimator.onnx").absolutePath, opts)
+                sDec = ortEnv.createSession(File(dir, "codec_decoder.onnx").absolutePath, opts)
+            }
+
+            // 4. Tính sẵn vector ngữ cảnh không điều kiện (CFG) 1 lần duy nhất
+            val (_, nullStyle) = getVoiceArrays("null_cfg")
+            val nullIds = longArrayOf(1L, 2L)
+            OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(nullIds), longArrayOf(1L, 2L)).use { idsT ->
+                OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(nullStyle), longArrayOf(1L, 50L, 256L)).use { styleT ->
+                    sText!!.run(mapOf("ids" to idsT, "style" to styleT)).use { res ->
+                        val outT = res[0] as OnnxTensor
+                        val fb = outT.floatBuffer
+                        val arr = FloatArray(fb.remaining())
+                        fb.get(arr)
+                        nullCtxData = arr
+                        nullCtxShape = outT.info.shape
+                    }
                 }
             }
-        }
 
-        initializedDir = modelDirPath
-        true
+            initializedDir = modelDirPath
+            true
+        } catch (t: Throwable) {
+            releaseLocked()
+            throw t
+        }
     }
 
     private fun loadThucDoanIfPresent(dir: File) {
@@ -346,16 +361,62 @@ class VieNeuOnnxEngine {
         return ids.toLongArray()
     }
 
-    private fun gunzipFile(file: File): ByteArray {
-        GZIPInputStream(FileInputStream(file)).use { gz ->
-            val out = ByteArrayOutputStream()
-            val buf = ByteArray(16384)
-            while (true) {
-                val n = gz.read(buf)
-                if (n <= 0) break
-                out.write(buf, 0, n)
+    /// Giải nén streaming sea_g2p.bin.gz thẳng ra tệp sea_g2p.bin trên bộ nhớ máy (chỉ dùng 16 KB RAM)
+    /// để các lần sau mở tức thì trong 1ms bằng MappedByteBuffer mà tốn 0 MB Java Heap.
+    private fun ensureUncompressedG2pFile(dir: File): File {
+        val gzFile = File(dir, "sea_g2p.bin.gz")
+        val binFile = File(dir, "sea_g2p.bin")
+        if (binFile.exists() &&
+            binFile.length() > 1024 &&
+            binFile.lastModified() >= gzFile.lastModified() &&
+            hasSeapMagicHeader(binFile)
+        ) {
+            return binFile
+        }
+
+        val tmpFile = File(dir, "sea_g2p.bin.tmp")
+        if (tmpFile.exists()) tmpFile.delete()
+        try {
+            GZIPInputStream(FileInputStream(gzFile)).use { gz ->
+                FileOutputStream(tmpFile).use { fos ->
+                    val buf = ByteArray(16384)
+                    while (true) {
+                        val n = gz.read(buf)
+                        if (n <= 0) break
+                        fos.write(buf, 0, n)
+                    }
+                    fos.fd.sync()
+                }
             }
-            return out.toByteArray()
+            if (!hasSeapMagicHeader(tmpFile)) {
+                tmpFile.delete()
+                throw IllegalStateException("Tệp từ điển sea_g2p.bin.gz không hợp lệ sau khi giải nén.")
+            }
+            if (binFile.exists()) binFile.delete()
+            if (!tmpFile.renameTo(binFile)) {
+                tmpFile.copyTo(binFile, overwrite = true)
+                tmpFile.delete()
+            }
+            return binFile
+        } catch (t: Throwable) {
+            try { tmpFile.delete() } catch (_: Throwable) {}
+            throw t
+        }
+    }
+
+    private fun hasSeapMagicHeader(file: File): Boolean {
+        if (!file.exists() || file.length() < 32) return false
+        return try {
+            FileInputStream(file).use { fis ->
+                val hdr = ByteArray(4)
+                fis.read(hdr) == 4 &&
+                    hdr[0] == 0x53.toByte() &&
+                    hdr[1] == 0x45.toByte() &&
+                    hdr[2] == 0x41.toByte() &&
+                    hdr[3] == 0x50.toByte()
+            }
+        } catch (_: Throwable) {
+            false
         }
     }
 
@@ -442,14 +503,16 @@ class VieNeuOnnxEngine {
     }
 
     private fun releaseLocked() {
-        try { sText?.close() } catch (_: Exception) {}
-        try { sDur?.close() } catch (_: Exception) {}
-        try { sVe?.close() } catch (_: Exception) {}
-        try { sDec?.close() } catch (_: Exception) {}
+        try { sText?.close() } catch (_: Throwable) {}
+        try { sDur?.close() } catch (_: Throwable) {}
+        try { sVe?.close() } catch (_: Throwable) {}
+        try { sDec?.close() } catch (_: Throwable) {}
+        try { g2pDict?.close() } catch (_: Throwable) {}
         sText = null
         sDur = null
         sVe = null
         sDec = null
+        g2pDict = null
         initializedDir = null
     }
 
@@ -458,11 +521,33 @@ class VieNeuOnnxEngine {
     }
 
     /**
-     * Exact SEAP v1/v2 Binary Dictionary Reader (khớp 100% sea-g2p/src/core/dict.rs)
+     * Exact SEAP v1/v2 Binary Dictionary Reader dùng MappedByteBuffer (0 MB Java Heap)
      * + phát âm riêng chữ Christ/Krist -> /kɹˈiːst/.
      */
-    private class SeapDict(private val bytes: ByteArray) {
-        private val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+    private class SeapDict private constructor(
+        private val bb: MappedByteBuffer,
+        private val raf: RandomAccessFile,
+    ) {
+        companion object {
+            fun openMapped(file: File): SeapDict {
+                val raf = RandomAccessFile(file, "r")
+                try {
+                    val channel = raf.channel
+                    val size = channel.size()
+                    require(size >= 32 && size <= Int.MAX_VALUE) {
+                        "Kích thước từ điển SEAP không hợp lệ: $size"
+                    }
+                    val mapped = channel.map(FileChannel.MapMode.READ_ONLY, 0, size)
+                    mapped.order(ByteOrder.LITTLE_ENDIAN)
+                    return SeapDict(mapped, raf)
+                } catch (t: Throwable) {
+                    try { raf.close() } catch (_: Throwable) {}
+                    throw t
+                }
+            }
+        }
+
+        private val fileSize: Int = bb.limit()
         private val version: Int
         private val stringCount: Int
         private val mergedCount: Int
@@ -474,11 +559,11 @@ class VieNeuOnnxEngine {
 
         init {
             require(
-                bytes.size >= 32 &&
-                    bytes[0] == 0x53.toByte() &&
-                    bytes[1] == 0x45.toByte() &&
-                    bytes[2] == 0x41.toByte() &&
-                    bytes[3] == 0x50.toByte()
+                fileSize >= 32 &&
+                    bb.get(0) == 0x53.toByte() &&
+                    bb.get(1) == 0x45.toByte() &&
+                    bb.get(2) == 0x41.toByte() &&
+                    bb.get(3) == 0x50.toByte()
             ) { "Invalid SEAP dictionary header" }
             version = bb.getInt(4)
             stringCount = bb.getInt(8)
@@ -490,6 +575,10 @@ class VieNeuOnnxEngine {
             stringBase = if (version >= 2) 48 else 32
         }
 
+        fun close() {
+            try { raf.close() } catch (_: Throwable) {}
+        }
+
         private fun getStringStart(id: Int): Int {
             if (id < 0 || id >= stringCount) return -1
             return stringBase + bb.getInt(stringOffsetsPos + id * 4)
@@ -497,7 +586,7 @@ class VieNeuOnnxEngine {
 
         private fun getStringEnd(start: Int): Int {
             var end = start
-            while (end < bytes.size && bytes[end] != 0.toByte()) end++
+            while (end < fileSize && bb.get(end) != 0.toByte()) end++
             return end
         }
 
@@ -505,8 +594,13 @@ class VieNeuOnnxEngine {
             val s = getStringStart(id)
             if (s < 0) return ""
             val e = getStringEnd(s)
-            if (e <= s) return ""
-            return String(bytes, s, e - s, StandardCharsets.UTF_8)
+            val len = e - s
+            if (len <= 0) return ""
+            val tmp = ByteArray(len)
+            for (i in 0 until len) {
+                tmp[i] = bb.get(s + i)
+            }
+            return String(tmp, StandardCharsets.UTF_8)
         }
 
         private fun compareKey(id: Int, targetUtf8: ByteArray): Int {
@@ -517,7 +611,7 @@ class VieNeuOnnxEngine {
             val lenB = targetUtf8.size
             val minLen = min(lenA, lenB)
             for (i in 0 until minLen) {
-                val diff = (bytes[s + i].toInt() and 0xFF) - (targetUtf8[i].toInt() and 0xFF)
+                val diff = (bb.get(s + i).toInt() and 0xFF) - (targetUtf8[i].toInt() and 0xFF)
                 if (diff != 0) return diff
             }
             return lenA - lenB

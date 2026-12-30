@@ -82,6 +82,27 @@ Future<bool> installAndLoadOnnx() {
   return _installFuture!;
 }
 
+Future<bool> _isValidLocalModelFile(File file, String name, int expectedSize) async {
+  if (!await file.exists()) return false;
+  final len = await file.length();
+  // Cho phép sai số tối đa 1% phòng trường hợp tệp trên server cập nhật nhẹ, nhưng chặn 100% tệp tải dở
+  final minAcceptable = (expectedSize * 0.99).round();
+  if (len < minAcceptable) return false;
+  if (name.endsWith('.gz')) {
+    try {
+      final raf = await file.open();
+      final header = await raf.read(2);
+      await raf.close();
+      if (header.length < 2 || header[0] != 0x1F || header[1] != 0x8B) {
+        return false;
+      }
+    } catch (_) {
+      return false;
+    }
+  }
+  return true;
+}
+
 Future<bool> _runInstallAndLoadOnnx() async {
   try {
     final dir = await _onnxDir();
@@ -90,11 +111,23 @@ Future<bool> _runInstallAndLoadOnnx() async {
     final totalBytes = _onnxFiles.fold<int>(0, (s, f) => s + f.$2);
     var downloadedBytes = 0;
 
-    // Đếm trước dung lượng các tệp đã tải sẵn trên máy
+    // Đếm trước dung lượng các tệp đã tải đủ & toàn vẹn trên máy (xóa bỏ tệp lỗi/dở dang nếu có)
     for (final (name, expectedSize) in _onnxFiles) {
       final f = File('${dir.path}/$name');
-      if (await f.exists() && await f.length() > 0) {
+      if (await _isValidLocalModelFile(f, name, expectedSize)) {
         downloadedBytes += expectedSize;
+      } else if (await f.exists()) {
+        try {
+          await f.delete();
+        } catch (_) {}
+        if (name == 'sea_g2p.bin.gz') {
+          final uncompressed = File('${dir.path}/sea_g2p.bin');
+          if (await uncompressed.exists()) {
+            try {
+              await uncompressed.delete();
+            } catch (_) {}
+          }
+        }
       }
     }
 
@@ -103,40 +136,63 @@ Future<bool> _runInstallAndLoadOnnx() async {
       for (var i = 0; i < _onnxFiles.length; i++) {
         final (name, expectedSize) = _onnxFiles[i];
         final file = File('${dir.path}/$name');
-        if (await file.exists() && await file.length() > 0) {
+        if (await _isValidLocalModelFile(file, name, expectedSize)) {
           continue;
         }
         final tmpFile = File('${dir.path}/$name.part');
+        if (await tmpFile.exists()) {
+          try {
+            await tmpFile.delete();
+          } catch (_) {}
+        }
         final req = http.Request('GET', Uri.parse('$_modelBase/$name'));
         final resp = await client.send(req);
         if (resp.statusCode != 200) {
           throw Exception('HTTP ${resp.statusCode} khi tải $name');
         }
+        final expectedHttpLen = resp.contentLength;
         final sink = tmpFile.openWrite();
         var fileGot = 0;
         var lastReportMs = 0;
-        await for (final chunk in resp.stream) {
-          sink.add(chunk);
-          fileGot += chunk.length;
-          final nowMs = DateTime.now().millisecondsSinceEpoch;
-          if (nowMs - lastReportMs > 180) {
-            lastReportMs = nowMs;
-            final totalGot = downloadedBytes + fileGot;
-            final pct = (totalGot / totalBytes).clamp(0.0, 1.0);
-            final mbDone = (totalGot / (1024 * 1024)).toStringAsFixed(1);
-            final mbAll = (totalBytes / (1024 * 1024)).toStringAsFixed(0);
-            _emit(
-              VieNeuOnnxProgress(
-                status: 'downloading',
-                progress: pct * 0.88,
-                message:
-                    'Đang cài giọng Thục Đoan VieNeu ONNX: $mbDone / $mbAll MB (${(pct * 100).round()}%)',
-              ),
-            );
+        try {
+          await for (final chunk in resp.stream) {
+            sink.add(chunk);
+            fileGot += chunk.length;
+            final nowMs = DateTime.now().millisecondsSinceEpoch;
+            if (nowMs - lastReportMs > 180) {
+              lastReportMs = nowMs;
+              final totalGot = downloadedBytes + fileGot;
+              final pct = (totalGot / totalBytes).clamp(0.0, 1.0);
+              final mbDone = (totalGot / (1024 * 1024)).toStringAsFixed(1);
+              final mbAll = (totalBytes / (1024 * 1024)).toStringAsFixed(0);
+              _emit(
+                VieNeuOnnxProgress(
+                  status: 'downloading',
+                  progress: pct * 0.88,
+                  message:
+                      'Đang cài giọng Thục Đoan VieNeu ONNX: $mbDone / $mbAll MB (${(pct * 100).round()}%)',
+                ),
+              );
+            }
           }
+          await sink.flush();
+        } finally {
+          await sink.close();
         }
-        await sink.flush();
-        await sink.close();
+
+        if (expectedHttpLen != null &&
+            expectedHttpLen > 0 &&
+            fileGot != expectedHttpLen) {
+          try {
+            await tmpFile.delete();
+          } catch (_) {}
+          throw Exception(
+            'Tệp $name tải chưa đủ dung lượng ($fileGot/$expectedHttpLen bytes). Vui lòng thử lại khi mạng ổn định.',
+          );
+        }
+        if (await file.exists()) {
+          await file.delete();
+        }
         await tmpFile.rename(file.path);
         downloadedBytes += expectedSize;
       }
@@ -180,6 +236,15 @@ Future<bool> _runInstallAndLoadOnnx() async {
       ),
     );
     return true;
+  } on PlatformException catch (e) {
+    _emit(
+      VieNeuOnnxProgress(
+        status: 'error',
+        progress: 0.0,
+        message: 'Lỗi nạp mô hình giọng trên máy: ${e.message ?? e.code}',
+      ),
+    );
+    return false;
   } catch (e) {
     _emit(
       VieNeuOnnxProgress(
